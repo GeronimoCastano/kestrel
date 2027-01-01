@@ -1980,8 +1980,12 @@ impl Loader {
             }
             return Ok((dependency.root.clone(), rest.to_owned()));
         }
+        // A folder beside this one is no reason to refuse a module that a library gives.
         if first != package.name
             && candidates(&base, name, &self.sources).is_empty()
+            && library_roots()
+                .iter()
+                .all(|library| candidates(library, name, &self.sources).is_empty())
             && let Some(parent) = package.root.parent()
             && parent.join(first).join(PROJECT_FILE).is_file()
         {
@@ -2325,6 +2329,17 @@ fn own_names(parsed: &Parsed) -> BTreeSet<&str> {
     names
 }
 
+/// Whether a file uses a name by itself, and not as a member of something.
+fn says(parsed: &Parsed, name: &str) -> bool {
+    let text = parsed.source.slice(parsed.root.span);
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(|c| word(c) || c == '.') && !after.is_some_and(word)
+    })
+}
+
 fn bind_namespace(
     node: &Node,
     parsed: &Parsed,
@@ -2432,6 +2447,8 @@ fn bind_namespace(
             Some(existing) if existing == ty => {}
             // Built-in names such as List or Tensor keep the standard meaning.
             Some(existing) if !existing.contains('.') => {}
+            // Two modules may each have a `Header`. That matters to a file that says `Header`.
+            Some(_) if !says(parsed, name) => {}
             Some(_) => {
                 diagnostics.push(diag(
                     node,
@@ -3368,6 +3385,13 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             let int = || Type::named("Int");
             let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
             add("entries", effectful(vec![string()], fallible(string())));
+            for name in ["exists", "isDir", "isLink"] {
+                add(name, effectful(vec![string()], Type::named("Bool")));
+            }
+            add(
+                "remove",
+                effectful(vec![string()], fallible(Type::named("void"))),
+            );
             add("watch", effectful(vec![string()], fallible(int())));
             add("changes", effectful(vec![int()], string()));
             add(

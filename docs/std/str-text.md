@@ -57,6 +57,18 @@ $$1 - \frac{\operatorname{editDistance}(a, b)}{\max(|a|, |b|)}$$
 Two empty strings are equal, so their similarity is $1.0$. Every other pair
 gives a value from $0.0$ to $1.0$.
 
+### `withoutAccents() : String`
+
+The string with plain letters for those with marks: `Élan` gives `Elan`.
+
+### `naturalKey() : String`
+
+A key that sorts names as a person does: without case and accents, and with numbers by their size.
+
+```kestrel
+print(["Lesson 10", "lesson 2"].sorted(key = x => x.naturalKey()))   // [lesson 2, Lesson 10]
+```
+
 ### `normalizedWords() : List[String]`
 
 The words of the string, ready to be counted. The text is lower-cased, and every

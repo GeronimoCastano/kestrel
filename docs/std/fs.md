@@ -322,6 +322,15 @@ Removes a file or an empty directory. A directory with entries is refused.
 |---|---|
 | `path : String` | The file or empty directory to remove. |
 
+### `removeAll(path : String) : void or Error`
+
+Removes a file, or a directory with everything in it. Nothing at `path` is no error. A link goes, and what it points
+to stays.
+
+| Argument | Meaning |
+|---|---|
+| `path : String` | What to remove. |
+
 ### `rename(from : String, to : String) : void or Error`
 
 Moves or renames. A file at `to` is replaced, in one step when both paths are on the same

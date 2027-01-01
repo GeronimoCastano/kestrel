@@ -226,6 +226,18 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     /// The weekdays from Monday in a few letters, for the top of a calendar.
     public function shortWeekdays() : List[String] = this.fields.at(WEEKDAYS_SHORT).split("~")
 
+    // The same language in a country without data of its own, whose week starts when its people say.
+    package function inCountry(country : String) : Locale {
+        let first :=
+            if SUNDAY.contains(f" {country} ") then "6"
+            else if SATURDAY.contains(f" {country} ") then "5" else "0"
+        Locale(
+            this.tag,
+            this.language,
+            this.fields.enumerate().map(x => if x[0] == FIRST_WEEKDAY then first else x[1]).toList(),
+        )
+    }
+
     /// The day that a week starts with: 0 for Monday, 5 for Saturday, 6 for Sunday.
     public function firstWeekday() : Int = this.fields.at(FIRST_WEEKDAY).ord() - 48
 
@@ -487,17 +499,30 @@ function read(tag : String) : Option[Locale] {
 // The nearest known locale: `de-LU` gives `de`.
 function nearest(tag : String) : Option[Locale] {
     let mut parts := tidy(tag)
-    // Spanish in the Americas has habits of its own.
-    let american :=
-        parts.length() == 2 &&
-            parts.at(0) == "es" && !["ES", "EA", "IC", "GQ", "PH"].contains(parts.at(1))
+    let country := parts.last().filter(part => parts.length() > 1 && part.length() == 2)
     while !parts.isEmpty() {
-        if american && parts.length() == 1 { return read("es-419") }
+        if let (Some(place), 1) := (country, parts.length()) {
+            // Spanish in the Americas and English outside the United States have habits of their own.
+            let habits := match parts.at(0) {
+                "es" if AMERICAS.contains(f" {place} ") => "es-419",
+                "en" if !LIKE_US.contains(f" {place} ") => "en-GB",
+                language => language,
+            }
+            return read(habits).map(found => found.inCountry(place))
+        }
         if let Some(found) := read(parts.join("-")) { return Some(found) }
         parts = parts[:parts.length() - 1]
     }
     None
 }
+
+// Where Spanish is that of Latin America, where English writes dates as in the United States, and where a week
+// starts on Sunday or on Saturday. Elsewhere it starts on Monday, from CLDR.
+const AMERICAS : String = " AR BO BR BZ CL CO CR CU DO EC GT HN MX NI PA PE PR PY SV US UY VE "
+const LIKE_US : String = " AS BI GU MH MP PH PR UM US VI "
+const SUNDAY : String =
+    " AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW "
+const SATURDAY : String = " AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY "
 
 /// The locale of a tag such as `de`, `pt-BR` or `zh-Hant`. A country without data of its own gives its language.
 /// A language that `std.locale` does not know is an Error.

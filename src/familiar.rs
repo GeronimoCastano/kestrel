@@ -168,7 +168,7 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
             "Write `x == None`, or handle both cases with `if let Some(value) := x { ... }`."
         }
         ("typeof" | "instanceof", _) | (_, "instanceof" | "is") => {
-            "Ask with `match`, as in `match x { Error(_) => false, _ => true }`."
+            "Ask with `match`, as in `match x { Error(_) => true, _ => false }`, or write `x.isError()`."
         }
         ("yield", _) => "Give back a List, or a lazy sequence such as `[x * 2 for x in xs]`.",
         ("assert", _) => "Write `assertTrue(test)` from `std.test`.",
@@ -338,9 +338,10 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         ("double", "roundTo" | "toFixed" | "format") => {
             "Write `f\"{x:.2f}\"` for a text with two digits."
         }
-        ("double" | "Int", "sin" | "cos" | "tan" | "exp" | "log" | "ln" | "log10" | "log2") => {
-            "Import `std.math`, and write `math.sin(x)`."
+        ("double" | "Int", "sin" | "cos" | "tan" | "exp" | "log" | "log10" | "log2") => {
+            return Some(format!("Import `std.math`, and write `math.{name}(x)`."));
         }
+        ("double" | "Int", "ln") => "Import `std.math`, and write `math.log(x)`.",
         ("double", "isInfinite") => "Write `!x.isFinite()`.",
         ("Int", "pow") => "Write `n ** 2`.",
         ("Int", "toFloat" | "double" | "to_f64") => "Write `n.toDouble()`.",

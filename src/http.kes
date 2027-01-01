@@ -41,6 +41,9 @@ public record Response(status : Int, body : String, headers : String = "") {
             "Content-Type: application/json",
         )
 
+    /// The body.
+    public function text() : String = this.body
+
     // The same reply with one more header. Use it for a value that comes from a visitor: a line
     // break in `value` is an Error here, and inside `headers` it would start another header.
     public function withHeader(name : String, value : String) : Response or Error {
@@ -205,6 +208,9 @@ public function get(
 
 // The reply to `getBytes`: like Response, with a body that can hold any data.
 public record BytesResponse(status : Int, body : Bytes, headers : String = "") {
+    /// The body as text, or an Error when it is not UTF-8.
+    public function text() : String or Error = this.body.decodeUtf8()
+
     public function withHeader(name : String, value : String) : BytesResponse or Error {
         let line := headerLine(name, value)?
         return BytesResponse(this.status, this.body, joinLines(this.headers, line))

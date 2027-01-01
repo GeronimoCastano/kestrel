@@ -126,13 +126,16 @@
   ["mod","mod(divisor : Int) : Int","The remainder with the sign of the divisor: `(-7).mod(3)` is 2, while `-7 % 3` is -1."],
   ["popCount","popCount() : Int","The number of one bits in the 64-bit value."],
   ["settingBit","settingBit(index : Int) : Int","A copy of the number with the bit at the index set to one. The index runs from 0 to 63."],
+  ["shiftRightUnsigned","shiftRightUnsigned(count : Int) : Int","The bits moved `count` places to the right, with zeros on the left. `>>` keeps the sign."],
   ["sign","sign() : Int","-1 for a negative number, 0 for zero and 1 for a positive number."],
   ["text","text() : String","The value’s text."],
   ["toBigInt","toBigInt() : BigInt","Converts an Int to a BigInt."],
   ["toBin","toBin() : String","The binary digits, with no prefix. A negative number keeps its minus sign."],
   ["toDouble","toDouble() : double","Converts an Int to a double."],
   ["toHex","toHex() : String","The lowercase hexadecimal digits, with no prefix. A negative number keeps its minus sign."],
-  ["trailingZeros","trailingZeros() : Int","The number of zero bits below the lowest one bit in the 64-bit value. Zero has 64."]
+  ["trailingZeros","trailingZeros() : Int","The number of zero bits below the lowest one bit in the 64-bit value. Zero has 64."],
+  ["wrappingAdd","wrappingAdd(b : Int) : Int","The low 64 bits of the sum. `+` stops the program when no Int holds the sum."],
+  ["wrappingMultiply","wrappingMultiply(b : Int) : Int","The low 64 bits of the product. `*` stops the program when no Int holds the product."]
 ],
 "Iterable": [
   ["all","all(test : (T) -> Bool) : Bool","Whether every item passes the test. Stops at the first one that does not."],
@@ -409,6 +412,7 @@
   ["toInt","toInt() : Int","The same number as an Int. The program stops when it is above the largest Int."]
 ],
 "Option": [
+  ["any","any[T](test : T -> Bool) : Bool","Whether there is a value and it passes `test`."],
   ["debug","debug() : String","The value’s debugging text."],
   ["filter","filter[T : Copy](test : T -> Bool) : Option[T]","The Option itself when its value passes `test`, and None otherwise."],
   ["flatMap","flatMap[T, U : Copy](f : T -> Option[U]) : Option[U]","What `f` returns for a value, and None for None."],

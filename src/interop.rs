@@ -1089,6 +1089,17 @@ fn function(
     boundary: &Boundary,
     callbacks: &mut BTreeMap<String, CCallback>,
 ) -> Result<CFunction, String> {
+    // Apple's headers say which pointers may be NULL, which is no part of the type.
+    let plain = [
+        "_Nullable_result",
+        "_Null_unspecified",
+        "_Nullable",
+        "_Nonnull",
+    ]
+    .iter()
+    .fold(signature.to_owned(), |text, word| text.replace(word, ""));
+    let signature = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let signature = signature.as_str();
     let Some(declaration) = declaration(signature) else {
         return Err(format!("its C type `{signature}` is not a plain function"));
     };

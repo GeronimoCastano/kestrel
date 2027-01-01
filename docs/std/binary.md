@@ -230,7 +230,7 @@ print(binary.decodeInts(packed, "int16").toList())   // [1, -2, 300]
 
 ### `decompress(bytes : Bytes, format : String, size : Int) : Bytes or Error`
 
-Unpacks compressed bytes. `format` is `deflate`, `gzip`, `snappy`, `lz4`
+Unpacks compressed bytes. `format` is `deflate`, `zlib`, `gzip`, `snappy`, `lz4`
 (one block without a frame) or `zstd`.
 
 | Argument | Meaning |
@@ -240,6 +240,16 @@ Unpacks compressed bytes. `format` is `deflate`, `gzip`, `snappy`, `lz4`
 | `size : Int` | The size of the result, which formats such as zip and Parquet store beside the data. |
 
 Damaged bytes, and a result of another size, are an error.
+
+### `decompressUpTo(bytes : Bytes, format : String, atMost : Int = 268435456) : Bytes or Error`
+
+Unpacks bytes whose size nobody stored, such as a part of a PDF. `format` is `deflate`, `zlib` or `gzip`.
+
+| Argument | Meaning |
+|---|---|
+| `bytes : Bytes` | The compressed bytes. |
+| `format : String` | How they were packed. |
+| `atMost : Int = 268435456` | The most that may come out. More is an error, so a small file cannot fill the memory. |
 
 ## Errors
 

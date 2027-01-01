@@ -3,11 +3,25 @@
 // function fills those bytes and no others, or returns false. The input can be anything, so
 // every read and every copy checks its bounds first.
 
-typedef struct { uint8_t *start, *at, *end; } KUnpacked;
+/// `limit` is 0 for a place of one size. Otherwise `start` is memory of its own that grows up to `limit`.
+typedef struct { uint8_t *start, *at, *end; size_t limit; } KUnpacked;
+
+/// Makes room for `length` more bytes, if there may be as many.
+static bool k_unpack_room(KUnpacked *out, size_t length) {
+    size_t used = (size_t)(out->at - out->start), size = (size_t)(out->end - out->start);
+    if (length <= size - used) return true;
+    if (!out->limit || length > out->limit - used) return false;
+    size = size > out->limit / 2 ? out->limit : size * 2;
+    if (size < used + length) size = used + length;
+    uint8_t *grown = realloc(out->start, size);
+    if (!grown) k_fatal("Out of memory");
+    *out = (KUnpacked){grown, grown + used, grown + size, out->limit};
+    return true;
+}
 
 /// Appends `length` bytes from `from`.
 static bool k_unpack_bytes(KUnpacked *out, const uint8_t *from, size_t length) {
-    if (length > (size_t)(out->end - out->at)) return false;
+    if (!k_unpack_room(out, length)) return false;
     if (length) memcpy(out->at, from, length);
     out->at += length;
     return true;
@@ -15,7 +29,7 @@ static bool k_unpack_bytes(KUnpacked *out, const uint8_t *from, size_t length) {
 
 /// Appends `length` bytes that start `distance` before the end. They may overlap the new ones.
 static bool k_unpack_again(KUnpacked *out, size_t distance, size_t length) {
-    if (!distance || distance > (size_t)(out->at - out->start) || length > (size_t)(out->end - out->at)) return false;
+    if (!distance || distance > (size_t)(out->at - out->start) || !k_unpack_room(out, length)) return false;
     const uint8_t *from = out->at - distance;
     if (distance >= length) memcpy(out->at, from, length);
     else for (size_t i = 0; i < length; ++i) out->at[i] = from[i];
@@ -130,7 +144,7 @@ static bool k_inflate_blocks(KBits *in, KUnpacked *out, KPrefixCode *codes) {
             int symbol = k_prefix_read(in, &codes[0]);
             if (in->short_of) return false;
             if (symbol < 256) {
-                if (out->at == out->end) return false;
+                if (!k_unpack_room(out, 1)) return false;
                 *out->at++ = (uint8_t)symbol;
                 continue;
             }
@@ -167,6 +181,19 @@ static bool k_gunzip(const uint8_t *in, size_t length, KUnpacked *out) {
     }
     if (flags & 2) at += 2;
     return at < length && k_inflate(in + at, length - at, out);
+}
+
+/// Deflate in the frame of zlib (RFC 1950), as PNG and PDF files have it. Its checksum has to match.
+static bool k_unzlib(const uint8_t *in, size_t length, KUnpacked *out) {
+    if (length < 6 || (in[0] & 15) != 8 || (in[0] << 8 | in[1]) % 31 || in[1] & 32) return false;
+    if (!k_inflate(in + 2, length - 6, out)) return false;
+    uint32_t a = 1, b = 0;
+    for (const uint8_t *at = out->start; at < out->at; ++at) {
+        a = (a + *at) % 65521;
+        b = (b + a) % 65521;
+    }
+    const uint8_t *sum = in + length - 4;
+    return (b << 16 | a) == ((uint32_t)sum[0] << 24 | (uint32_t)sum[1] << 16 | (uint32_t)sum[2] << 8 | sum[3]);
 }
 
 // ---------------------------------------------------------------- Snappy and LZ4
@@ -527,7 +554,7 @@ static bool k_zstd_frames(KZstd *z, const uint8_t *in, const uint8_t *end, KUnpa
         z->recent[0] = 1;
         z->recent[1] = 4;
         z->recent[2] = 8;
-        KUnpacked frame = {out->at, out->at, out->end}; // a frame repeats nothing from the one before
+        KUnpacked frame = {out->at, out->at, out->end, 0}; // a frame repeats nothing from the one before
         for (bool last = false; !last;) {
             if (end - in < 3) return false;
             uint32_t head = (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16, size = head >> 3, kind = head >> 1 & 3;
@@ -651,19 +678,31 @@ static bool k_unpack_deltas(const uint8_t *in, size_t length, KUnpacked *out) {
 
 // ---------------------------------------------------------------- the one entry
 
-/// Unpacks `bytes` into exactly `size` bytes. `runs` and `deltas` are for std.kesdas.parquet.
+/// Unpacks `bytes` into exactly `size` bytes. A negative size is one that nobody knows: -1 - size bytes are
+/// the most there may be, and only the deflate formats take it. `runs` and `deltas` are for std.kesdas.parquet.
 static bool k_unpack(KString bytes, KString format, int64_t size, KString *result, KError *error) {
     static const struct { const char *name; bool (*run)(const uint8_t *, size_t, KUnpacked *); } formats[] = {
         {"deflate", k_inflate}, {"gzip", k_gunzip}, {"snappy", k_unsnap}, {"lz4", k_unlz4}, {"zstd", k_unzstd},
-        {"runs", k_unpack_runs}, {"deltas", k_unpack_deltas}};
+        {"runs", k_unpack_runs}, {"deltas", k_unpack_deltas}, {"zlib", k_unzlib}};
     for (size_t i = 0; i < sizeof formats / sizeof *formats; ++i) {
         if (format.length != strlen(formats[i].name) || memcmp(format.data, formats[i].name, format.length)) continue;
         // No compression makes one byte into more than a few hundred thousand. A run can.
-        bool numbers = i >= 5;
+        bool numbers = i == 5 || i == 6;
+        if (size < 0 && (i < 2 || i == 7)) {
+            size_t limit = (size_t)(-1 - size), first = bytes.length < limit / 4 ? bytes.length * 4 : limit;
+            uint8_t *start = malloc(first ? first : 1);
+            if (!start) k_fatal("Out of memory");
+            KUnpacked out = {start, start, start + first, limit};
+            bool ok = formats[i].run((const uint8_t *)bytes.data, bytes.length, &out);
+            if (ok) *result = k_string_bytes((const char *)out.start, (size_t)(out.at - out.start));
+            free(out.start);
+            if (ok) return true;
+            break;
+        }
         if (size < 0 || (numbers && size % 8) || (!numbers && (uint64_t)size > (uint64_t)bytes.length << 18)) break;
         KString made = k_string_new((size_t)size);
         uint8_t nothing[1], *start = size ? (uint8_t *)made.owner->bytes : nothing;
-        KUnpacked out = {start, start, start + size};
+        KUnpacked out = {start, start, start + size, 0};
         if (formats[i].run((const uint8_t *)bytes.data, bytes.length, &out) && out.at == out.end) { *result = made; return true; }
         k_string_drop(&made);
         break;

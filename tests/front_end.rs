@@ -802,7 +802,11 @@ fn newlines_continue_only_at_grammar_positions_that_need_more_input() {
     assert_eq!(parsed.root.children[1].kind, K::Unary);
     let parsed = good("function stop() : void {return\n7}");
     assert!(has(&parsed, K::Return).children.is_empty());
-    for text in ["(1\n+2)", "f(1\n2)", "first.\nsecond"] {
+    // Inside brackets no statement can begin, so an operator goes on with the line before.
+    for text in ["(1\n+2)", "f(1\n  * 2)", "[1]\n"] {
+        assert_eq!(good(text).root.children.len(), 1, "{text}");
+    }
+    for text in ["f(1\n2)", "first.\nsecond"] {
         assert!(!parse_file("test", text).is_ok(), "{text}");
     }
 }

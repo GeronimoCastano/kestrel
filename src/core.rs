@@ -651,6 +651,8 @@ struct RangeBounds {
     stop: Atom,
     step: Atom,
     inclusive: bool,
+    /// The Bytes whose positions the range counts. Each turn then gets the byte.
+    bytes: Option<Atom>,
 }
 
 impl Value {
@@ -7452,7 +7454,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         } else {
             let text = text.replace('_', "");
             let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
-                i64::from_str_radix(digits, radix)
+                u64::from_str_radix(digits, radix).map(|bits| bits as i64)
             } else {
                 text.parse()
             };
@@ -7868,6 +7870,19 @@ impl<'a, 'b> Builder<'a, 'b> {
                     ));
                 }
 
+                if base == Type::named("Bytes") {
+                    let bytes = self.expression(&node.children[0])?;
+                    let index = self.expression(&node.children[1])?;
+                    return Ok(self.temporary(
+                        Ty::Int,
+                        Rhs::Builtin(
+                            "system.bytes.at".into(),
+                            Ty::String,
+                            vec![bytes.atom, index.atom],
+                        ),
+                        node,
+                    ));
+                }
                 if base == Type::named("String") {
                     let text = self.expression(&node.children[0])?;
                     let index = self.expression(&node.children[1])?;
@@ -11146,10 +11161,36 @@ impl<'a, 'b> Builder<'a, 'b> {
                 stop: stop.clone(),
                 step: step.clone(),
                 inclusive: *inclusive,
+                bytes: None,
             };
             return self.range_loop(bounds, steps, node, &mut body);
         }
         let collection = self.freeze(collection, node)?;
+        // Bytes loop over their positions, and each turn reads one byte.
+        let plain = match &collection.ty {
+            Type::Borrow(inner) | Type::StoredView(inner) => inner.as_ref(),
+            ty => ty,
+        };
+        if collection.native == Ty::String && *plain == Type::named("Bytes") {
+            let bytes = collection.atom.clone();
+            let length = self.temporary(
+                Ty::Int,
+                Rhs::Builtin(
+                    "system.bytes.length".into(),
+                    Ty::String,
+                    vec![bytes.clone()],
+                ),
+                node,
+            );
+            let bounds = RangeBounds {
+                start: Atom::Int(0),
+                stop: length.atom,
+                step: Atom::Int(1),
+                inclusive: false,
+                bytes: Some(bytes),
+            };
+            return self.range_loop(bounds, steps, node, &mut body);
+        }
         // A String loops over its characters, as the List that split("") makes (chosen 2026-11-08).
         let collection = if collection.native == Ty::String {
             self.string_characters(collection.atom.clone(), node)?
@@ -11317,6 +11358,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             stop,
             step,
             inclusive,
+            bytes,
         } = bounds;
         self.scopes.push(Scope {
             finalizers: vec![],
@@ -11441,6 +11483,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                 temporary: false,
                 callable: None,
             };
+            if let Some(bytes) = &bytes {
+                let read = Rhs::Builtin(
+                    "system.bytes.at".into(),
+                    Ty::String,
+                    vec![bytes.clone(), value.atom],
+                );
+                value = builder.temporary(Ty::Int, read, node);
+            }
             for sequence_step in &steps {
                 match sequence_step {
                     SequenceStep::Map(function) => {
@@ -15192,7 +15242,23 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 ));
             }
-            if name.starts_with("std.core.Bytes.")
+            // Any other method of Bytes walks them like every Iterable.
+            let of_bytes = name.strip_prefix("std.core.Bytes.").is_some_and(|name| {
+                matches!(
+                    name,
+                    "length"
+                        | "isEmpty"
+                        | "get"
+                        | "at"
+                        | "slice"
+                        | "concat"
+                        | "index"
+                        | "toList"
+                        | "toHex"
+                        | "decodeUtf8"
+                )
+            });
+            if of_bytes
                 || name == "std.core.String.bytes"
                 || name == "std.core.String.nextCharBoundary"
                 || name == "std.core.String.nextGraphemeBoundary"
@@ -15741,7 +15807,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                 && let Some(text) = values.first().cloned()
                 && text.native == Ty::String
             {
-                let characters = self.string_characters(text.atom, node)?;
+                let characters = if text.ty == Type::named("Bytes") {
+                    let list = Type::applied("List", vec![Type::named("Int")]);
+                    let list = self.native_type(&list, node)?;
+                    let read =
+                        Rhs::Builtin("system.bytes.toList".into(), Ty::String, vec![text.atom]);
+                    self.temporary(list, read, node)
+                } else {
+                    self.string_characters(text.atom, node)?
+                };
                 return self.collection_cursor(characters, iterator, node);
             }
             if short == "isNull"
@@ -17367,6 +17441,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "toInt"
                     | "isFinite"
                     | "abs"
+                    | "exp"
                     | "sqrt"
                     | "pow"
                     | "assertEq"

@@ -39,7 +39,7 @@
 "std.math.symbolic": ["Expr","ExprKind","constant","cos","diff","eval","evalAt","exp","log","power","simplify","sin","sqrt","variable"],
 "std.math.dual": ["Dual","grad","gradient","jacobian"],
 "std.list": ["dropNone","filterJoined","joinedAgain","joinedNone","lengthJoined","lengthMapped","lengthPositive","mapJoined","sumJoined","takeNext","takeNone","takeWhole"],
-"std.binary": ["BinaryReader","BinaryWriter","decodeInts","decodeNumbers","decompress","encodeInts","encodeNumbers"],
+"std.binary": ["BinaryReader","BinaryWriter","decodeInts","decodeNumbers","decompress","decompressUpTo","encodeInts","encodeNumbers"],
 "std.graph": ["Digraph","Graph","PlanTree","SearchResult","aStar","andOr","breadthFirst","connectedComponents","depthFirst","dijkstra","greedyBestFirst","hasCycle","shortestPath","stronglyConnected","topologicalSort","weightedAStar"],
 "std.tokenizer": ["Tokenizer"],
 "std.image": ["Image","encodeJpeg","encodePng","encodeWebp","parse","parsePng","read","readPng","writeJpeg","writePng","writeWebp"],
@@ -52,6 +52,6 @@
 "std.redis": ["Message","Redis","Reply","Subscription","connect"],
 "std.crypto": ["KeySet","Passkey","PublicKey","SigningKey","checkPasskey","checkPassword","checkToken","decrypt","encrypt","hashPassword","keySet","newKey","newPasskey","passkeyChallenge","passkeyId","signToken","signingKey"],
 "std.mcp": ["Content","Server","Tool","content","resultForm","serve","tool"],
-"std.fs": ["Entry","Watcher","appendBytes","appendFile","copy","createDirs","entries","exists","isDir","listDir","modified","readBytes","readFile","realPath","remove","rename","size","tempDir","watch","writeBytes","writeFile"],
+"std.fs": ["Entry","Watcher","appendBytes","appendFile","copy","createDirs","entries","exists","isDir","listDir","modified","readBytes","readFile","realPath","remove","removeAll","rename","size","tempDir","watch","writeBytes","writeFile"],
 "std.time": ["monotonic","now","sleep"]
 }

@@ -389,10 +389,33 @@ static K_UNUSED bool k_fs_create_dirs(KString path, KError *error) {
     free(name);
     return true;
 }
+static K_UNUSED bool k_fs_is_link(KString path) {
+    if (memchr(path.data, 0, path.length)) return false;
+    char *name = k_c_text(path);
+#ifdef _WIN32
+    wchar_t *wide = k_win_wide(name);
+    DWORD kind = GetFileAttributesW(wide);
+    bool link = kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_REPARSE_POINT;
+    free(wide);
+#else
+    struct stat info;
+    bool link = !lstat(name, &info) && S_ISLNK(info.st_mode);
+#endif
+    free(name);
+    return link;
+}
 static K_UNUSED bool k_fs_remove(KString path, KError *error) {
     if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return false; }
     char *name = k_c_text(path);
+#ifdef _WIN32
+    // `remove` of Windows refuses a folder, also an empty one.
+    wchar_t *wide = k_win_wide(name);
+    DWORD kind = GetFileAttributesW(wide);
+    int status = kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_DIRECTORY ? _wrmdir(wide) : _wremove(wide);
+    free(wide);
+#else
     int status = remove(name);
+#endif
     free(name);
     if (status != 0) { *error = k_io_error("Cannot remove"); return false; }
     return true;
@@ -526,18 +549,7 @@ static K_UNUSED bool k_fs_entries(KString path, KString *text, KError *error) {
         if (k_valid_utf8(names[i])) {
             bool slash = path.length && path.data[path.length - 1] == '/';
             KString full = k_string_join(3, (KString[]){ path, slash ? K_TEXT("") : K_TEXT("/"), names[i] });
-            bool folder = k_fs_is_dir(full), link = false;
-            char *name = k_c_text(full);
-#ifdef _WIN32
-            wchar_t *wide = k_win_wide(name);
-            DWORD kind = GetFileAttributesW(wide);
-            link = kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_REPARSE_POINT;
-            free(wide);
-#else
-            struct stat info;
-            link = !lstat(name, &info) && S_ISLNK(info.st_mode);
-#endif
-            free(name);
+            bool folder = k_fs_is_dir(full), link = k_fs_is_link(full);
             k_string_drop(&full);
             k_text_put(&all, folder ? (link ? 'D' : 'd') : link ? 'F' : 'f');
             k_text_put_bytes(&all, names[i], 0, names[i].length);

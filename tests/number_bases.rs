@@ -135,8 +135,13 @@ fn a_binary_literal_too_wide_for_its_type_is_refused_by_the_range_rule() {
     let sixty_three_zeros = "0".repeat(63);
     let sixty_four_zeros = "0".repeat(64);
     refuses(
-        &format!("let x : Int = 0b1{sixty_three_zeros}"),
+        &format!("let x : Int = 0b1{sixty_four_zeros}"),
         "E_INTEGER_LITERAL_RANGE",
+    );
+    // All 64 bits of an Int may be written, and the first is then its sign.
+    assert_eq!(
+        stdout(&format!("print(0b1{sixty_three_zeros})\n")),
+        "-9223372036854775808\n"
     );
     refuses(
         &format!("let x : Nat = 0b1{sixty_four_zeros}"),

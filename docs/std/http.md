@@ -28,6 +28,8 @@ public record Response(status : Int, body : String, headers : String = "")
 text. `headers` holds every response header, one `Name: value` line each, joined
 by LF. Read a single header with `header`.
 
+`text()` gives the body. A `BytesResponse` has it too, and gives an Error when its bytes are not UTF-8.
+
 A 404 or a 500 is a normal `Response`. The program decides what to do with it.
 
 ## Functions

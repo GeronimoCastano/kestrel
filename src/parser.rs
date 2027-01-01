@@ -44,6 +44,8 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     /// Every token, trivia included, so a `///` block can be read before an item.
     raw_tokens: Vec<Token>,
+    /// For each token, whether the bracket around it is `(` or `[`, where no line ends a statement.
+    grouped: Vec<bool>,
     pos: usize,
     diagnostics: Vec<Diagnostic>,
     depth: usize,
@@ -106,10 +108,25 @@ impl ValueNames {
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str, tokens: &[Token], depth: usize) -> Self {
+        let raw_tokens = tokens.to_vec();
+        let tokens: Vec<Token> = tokens.iter().copied().filter(|t| !t.is_trivia()).collect();
+        let mut open = vec![];
+        let grouped = tokens
+            .iter()
+            .map(|token| {
+                match &text[token.span.range()] {
+                    word @ ("(" | "[" | "{") => open.push(word != "{"),
+                    ")" | "]" | "}" => _ = open.pop(),
+                    _ => {}
+                }
+                open.last() == Some(&true)
+            })
+            .collect();
         Self {
             text,
-            tokens: tokens.iter().copied().filter(|t| !t.is_trivia()).collect(),
-            raw_tokens: tokens.to_vec(),
+            tokens,
+            grouped,
+            raw_tokens,
             pos: 0,
             diagnostics: vec![],
             quotient: None,
@@ -333,6 +350,13 @@ impl<'a> Parser<'a> {
         );
         Err(())
     }
+    /// The name of a method, or of what follows a dot. Some words of the language are free there.
+    fn member_name(&mut self) -> PResult {
+        if matches!(self.word(), "then" | "move" | "has") {
+            return Ok(Node::leaf(K::Name, self.bump().span));
+        }
+        self.name()
+    }
     fn name(&mut self) -> PResult {
         if self.token().kind == TokenKind::Word && !reserved(self.word()) {
             return Ok(Node::leaf(K::Name, self.bump().span));
@@ -340,7 +364,14 @@ impl<'a> Parser<'a> {
         self.err(
             "E_NAME",
             format!("Expected a name, found `{}`.", self.word()),
-            "Use a name at this position.",
+            &if reserved(self.word()) {
+                format!(
+                    "`{}` is a word of the language. Choose another name.",
+                    self.word()
+                )
+            } else {
+                "Use a name at this position.".into()
+            },
         );
         Err(())
     }
@@ -738,9 +769,9 @@ impl<'a> Parser<'a> {
         }
         let mut node = match self.word() {
             "import" if !member => self.import()?,
-            "function" => self.function(false)?,
+            "function" => self.function(false, member)?,
             "opaque" if !member => self.opaque()?,
-            "new" if member => self.function(true)?,
+            "new" if member => self.function(true, true)?,
             "class" | "trait" => self.class()?,
             "quotient" if !member && self.at_quotient() => self.class()?,
             "record" if !member => self.record_declaration()?,
@@ -1131,7 +1162,7 @@ impl<'a> Parser<'a> {
         let start = self.start();
         self.bump();
         let inner = match self.word() {
-            "function" => self.function(false)?,
+            "function" => self.function(false, false)?,
             "type" => {
                 let type_start = self.start();
                 self.bump();
@@ -1153,14 +1184,14 @@ impl<'a> Parser<'a> {
         Ok(self.node(K::Opaque, start, vec![inner]))
     }
 
-    fn function(&mut self, constructor: bool) -> PResult {
+    fn function(&mut self, constructor: bool, member: bool) -> PResult {
         let saved_values = self.value_names.mark();
-        let result = self.function_inner(constructor);
+        let result = self.function_inner(constructor, member);
         self.value_names.restore(saved_values);
         result
     }
 
-    fn function_inner(&mut self, constructor: bool) -> PResult {
+    fn function_inner(&mut self, constructor: bool, member: bool) -> PResult {
         let start = self.start();
         let word = self.tokens[self.pos].span;
         self.bump();
@@ -1171,7 +1202,11 @@ impl<'a> Parser<'a> {
         }
         let constructor = constructor && quotient.is_none();
         if !constructor && quotient.is_none() {
-            children.push(self.name()?);
+            children.push(if member {
+                self.member_name()?
+            } else {
+                self.name()?
+            });
         }
         if self.at("[") {
             children.push(self.type_parameters()?);
@@ -2156,9 +2191,17 @@ impl<'a> Parser<'a> {
             children.push(value);
         }
         if self.eat("otherwise") {
-            let start = self.tokens[self.pos - 1].span.start;
+            let word = self.tokens[self.pos - 1].span;
             let body = self.block()?;
-            children.push(self.node(K::Otherwise, start, vec![body]));
+            // A name takes what is there, so `let n := read() otherwise { return }` is `??`.
+            let named = children.iter().any(|child| child.kind == K::PatternName);
+            if named && !constant {
+                let value = children.pop().unwrap();
+                let op = Node::leaf(K::Otherwise, word);
+                children.push(self.node(K::Coalesce, value.span.start, vec![value, op, body]));
+            } else {
+                children.push(self.node(K::Otherwise, word.start, vec![body]));
+            }
         }
         Ok(self.node(
             if constant { K::Const } else { K::Binding },
@@ -2306,15 +2349,20 @@ impl<'a> Parser<'a> {
         matches!(word, "≫" | "\\bind") && !self.custom_operators.contains_key(word)
     }
 
-    /// Whether the next line that is not empty starts with `.` or `≫`, and so belongs to this
-    /// expression. Moves to it then.
+    /// Whether the next line that is not empty starts with `.` or `≫`, or inside parentheses with any
+    /// operator, and so belongs to this expression. Moves to it then.
     fn chain_goes_on(&mut self) -> bool {
         let mut next = self.pos;
         while self.tokens[next].kind == TokenKind::Newline {
             next += 1;
         }
         let word = &self.text[self.tokens[next].span.range()];
-        let goes_on = matches!(word, "." | "?.") || self.binds(word);
+        let goes_on = matches!(word, "." | "?.")
+            || self.binds(word)
+            || self.grouped[self.pos]
+                && (infix(word, self.claims()).is_some()
+                    || matches!(word, ".." | "..=")
+                    || self.custom_operators.contains_key(word));
         if goes_on {
             self.pos = next;
         }
@@ -2357,7 +2405,7 @@ impl<'a> Parser<'a> {
                     );
                     return Err(());
                 }
-                let name = self.name()?;
+                let name = self.member_name()?;
                 lhs = self.node(
                     if optional {
                         K::OptionalMember

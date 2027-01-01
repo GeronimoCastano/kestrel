@@ -245,7 +245,7 @@ fn a_constructor_that_can_fail_and_a_map_of_many_have_their_form() {
         ("let x := Some(1)\nprint(x is None)\n", "`x == None`"),
         (
             "print(!(parseInt(\"a\") is Error))\n",
-            "`match x { Error(_) => false, _ => true }`",
+            "`match x { Error(_) => true, _ => false }`",
         ),
     ]);
 }

@@ -717,6 +717,7 @@
         "decodeInts",
         "decodeNumbers",
         "decompress",
+        "decompressUpTo",
         "encodeInts",
         "encodeNumbers"
       ]
@@ -895,6 +896,7 @@
         "readFile",
         "realPath",
         "remove",
+        "removeAll",
         "rename",
         "size",
         "tempDir",
@@ -2186,6 +2188,15 @@
         "path : String"
       ],
       "documentation": "What a folder holds, sorted by name, without `.` and `..`. One look tells what each name is, where `listDir` needs an `isDir` for each.",
+      "module": "std.fs"
+    },
+    {
+      "name": "removeAll",
+      "signature": "std.fs.removeAll(path : String) : void or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "documentation": "Removes a file, or a folder with all that it holds. A link goes, and what it leads to stays. A path where nothing is counts as removed.",
       "module": "std.fs"
     },
     {
@@ -3624,7 +3635,18 @@
         "format : String",
         "size : Int"
       ],
-      "documentation": "Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `snappy`, `lz4` (one block without a frame) or `zstd`. Damaged data is an error.",
+      "documentation": "Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `zlib`, `snappy`, `lz4` (one block without a frame) or `zstd`. Damaged data is an error.",
+      "module": "std.binary"
+    },
+    {
+      "name": "decompressUpTo",
+      "signature": "std.binary.decompressUpTo(bytes : Bytes, format : String, atMost : Int = 268435456) : Bytes or Error",
+      "parameters": [
+        "bytes : Bytes",
+        "format : String",
+        "atMost : Int = 268435456"
+      ],
+      "documentation": "Unpacks compressed `bytes` whose size nobody wrote down. `format` is `deflate`, `gzip` or `zlib`. More than `atMost` bytes are an error, so a small file cannot fill the memory.",
       "module": "std.binary"
     },
     {
@@ -11361,6 +11383,22 @@
         "module": "std.str.text"
       },
       {
+        "name": "withoutAccents",
+        "receiver": "String",
+        "signature": "String.withoutAccents() : String",
+        "parameters": [],
+        "documentation": "The text without the marks on its Latin, Greek and Cyrillic letters: `Español` gives `Espanol`. With `caseFold`, two spellings of a name compare as equal.",
+        "module": "std.str.text"
+      },
+      {
+        "name": "naturalKey",
+        "receiver": "String",
+        "signature": "String.naturalKey() : String",
+        "parameters": [],
+        "documentation": "A key that sorts names as a file manager does: `Lesson 2` comes before `Lesson 10`, and neither case nor accents count. Write `names.sorted(key = name => name.naturalKey())`.",
+        "module": "std.str.text"
+      },
+      {
         "name": "chars",
         "receiver": "String",
         "signature": "String.chars() : TextCursor",
@@ -12411,6 +12449,36 @@
         ],
         "documentation": "Division that reports a zero divisor or overflow.",
         "module": ""
+      },
+      {
+        "name": "wrappingAdd",
+        "receiver": "Int",
+        "signature": "Int.wrappingAdd(b : Int) : Int",
+        "parameters": [
+          "b : Int"
+        ],
+        "documentation": "The low 64 bits of the sum. `+` stops the program when no Int holds the sum.",
+        "module": "std.core"
+      },
+      {
+        "name": "wrappingMultiply",
+        "receiver": "Int",
+        "signature": "Int.wrappingMultiply(b : Int) : Int",
+        "parameters": [
+          "b : Int"
+        ],
+        "documentation": "The low 64 bits of the product. `*` stops the program when no Int holds the product.",
+        "module": "std.core"
+      },
+      {
+        "name": "shiftRightUnsigned",
+        "receiver": "Int",
+        "signature": "Int.shiftRightUnsigned(count : Int) : Int",
+        "parameters": [
+          "count : Int"
+        ],
+        "documentation": "The bits moved `count` places to the right, with zeros on the left. `>>` keeps the sign.",
+        "module": "std.core"
       }
     ],
     "BigInt": [
@@ -12733,6 +12801,16 @@
           "test : T -> Bool"
         ],
         "documentation": "The Option itself when its value passes `test`, and None otherwise.",
+        "module": "std.core"
+      },
+      {
+        "name": "any",
+        "receiver": "Option[T]",
+        "signature": "Option[T].any[T](test : T -> Bool) : Bool",
+        "parameters": [
+          "test : T -> Bool"
+        ],
+        "documentation": "Whether there is a value and it passes `test`.",
         "module": "std.core"
       },
       {
@@ -22568,6 +22646,68 @@
         "module": "std.locale"
       }
     ],
+    "Json": [
+      {
+        "name": "at",
+        "receiver": "Json",
+        "signature": "Json.at(name : String) : Json",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "The value of a field, so `reply.at(\"user\").at(\"name\").asString()` follows a path. It is `JNull` when there is no such field.",
+        "module": "std.json"
+      },
+      {
+        "name": "at",
+        "receiver": "Json",
+        "signature": "Json.at(position : Int) : Json",
+        "parameters": [
+          "position : Int"
+        ],
+        "documentation": "An item of a list, or `JNull` when there is none at this position.",
+        "module": "std.json"
+      },
+      {
+        "name": "asString",
+        "receiver": "Json",
+        "signature": "Json.asString() : Option[String]",
+        "parameters": [],
+        "documentation": "The text, or None when the value is no text.",
+        "module": "std.json"
+      },
+      {
+        "name": "asDouble",
+        "receiver": "Json",
+        "signature": "Json.asDouble() : Option[double]",
+        "parameters": [],
+        "documentation": "The number, or None when the value is no number.",
+        "module": "std.json"
+      },
+      {
+        "name": "asInt",
+        "receiver": "Json",
+        "signature": "Json.asInt() : Option[Int]",
+        "parameters": [],
+        "documentation": "The number, or None when the value is no whole number.",
+        "module": "std.json"
+      },
+      {
+        "name": "asBool",
+        "receiver": "Json",
+        "signature": "Json.asBool() : Option[Bool]",
+        "parameters": [],
+        "documentation": "The Bool, or None when the value is no Bool.",
+        "module": "std.json"
+      },
+      {
+        "name": "items",
+        "receiver": "Json",
+        "signature": "Json.items() : List[Json]",
+        "parameters": [],
+        "documentation": "The items of a list, and none for any other value.",
+        "module": "std.json"
+      }
+    ],
     "Zone": [
       {
         "name": "offset",
@@ -27662,6 +27802,14 @@
         "module": "std.http"
       },
       {
+        "name": "text",
+        "receiver": "Response",
+        "signature": "Response.text() : String",
+        "parameters": [],
+        "documentation": "The body.",
+        "module": "std.http"
+      },
+      {
         "name": "withHeader",
         "receiver": "Response",
         "signature": "Response.withHeader(name : String, value : String) : Response or Error",
@@ -27682,6 +27830,14 @@
       }
     ],
     "BytesResponse": [
+      {
+        "name": "text",
+        "receiver": "BytesResponse",
+        "signature": "BytesResponse.text() : String or Error",
+        "parameters": [],
+        "documentation": "The body as text, or an Error when it is not UTF-8.",
+        "module": "std.http"
+      },
       {
         "name": "withHeader",
         "receiver": "BytesResponse",

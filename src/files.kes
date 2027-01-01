@@ -20,6 +20,19 @@ public function entries(path : String) : List[Entry] or Error with Effects {
     ]
 }
 
+/// Removes a file, or a folder with all that it holds. A link goes, and what it leads to stays.
+/// A path where nothing is counts as removed.
+public function removeAll(path : String) : void or Error with Effects {
+    if path == "" { return Error("fs.removeAll needs a path") }
+    if !rt.isLink(path) {
+        if !rt.exists(path) { return }
+        if rt.isDir(path) {
+            for (entry in entries(path)?) { removeAll(f"{path}/{entry.name}")? }
+        }
+    }
+    rt.remove(path)?
+}
+
 /// The paths that changed below some folders. A copy names the same watcher.
 public record Watcher(id : Int) {
     /// The files and folders that were made, written, renamed or removed since the last call, each

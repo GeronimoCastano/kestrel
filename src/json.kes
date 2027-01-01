@@ -15,6 +15,35 @@ public enum Json {
     JObject(List[(String, Json)])
 }
 
+extend Json {
+    /// The value of a field, so `reply.at("user").at("name").asString()` follows a path. It is `JNull` when there is no such field.
+    public function at(value : Json, name : String) : Json = match value {
+        JObject(fields) =>
+            match fields.find(field => field[0] == name) { Some(field) => field[1], None => JNull },
+        _ => JNull,
+    }
+    /// An item of a list, or `JNull` when there is none at this position.
+    public function at(value : Json, position : Int) : Json =
+        match value { JArray(items) => items.get(position) ?? JNull, _ => JNull }
+    /// The text, or None when the value is no text.
+    public function asString(value : Json) : Option[String] =
+        match value { JString(text) => Some(text), _ => None }
+    /// The number, or None when the value is no number.
+    public function asDouble(value : Json) : Option[double] =
+        match value { JNumber(number) => Some(number), _ => None }
+    /// The number, or None when the value is no whole number.
+    public function asInt(value : Json) : Option[Int] = match value {
+        JNumber(number) => match number.checkedToInt() { Error(_) => None, whole => Some(whole) },
+        _ => None,
+    }
+    /// The Bool, or None when the value is no Bool.
+    public function asBool(value : Json) : Option[Bool] =
+        match value { JBool(yes) => Some(yes), _ => None }
+    /// The items of a list, and none for any other value.
+    public function items(value : Json) : List[Json] =
+        match value { JArray(items) => items, _ => [] }
+}
+
 /// The types with a JSON form: Int, Nat, double, Bool, String, Option, List, Set, a Map with String
 /// keys, tuples, and records and enums of these. Such a type has it without a declaration.
 public trait Codable {}

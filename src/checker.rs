@@ -2150,7 +2150,10 @@ impl<'a> Checker<'a> {
             value = next;
         }
         let limit = if *ty == Type::named("Int") {
-            if negative || self.allow_min_literal {
+            if radix != 10 && !negative && !self.allow_min_literal {
+                // Hexadecimal digits name the 64 bits, so 0xFFFFFFFFFFFFFFFF is -1.
+                u64::MAX
+            } else if negative || self.allow_min_literal {
                 1u64 << 63
             } else {
                 i64::MAX as u64
@@ -4303,7 +4306,11 @@ impl<'a> Checker<'a> {
                 node,
                 "E_NAMING",
                 format!("`{name}` must use {form}."),
-                "Rename this declaration and its uses.",
+                if name.len() > 1 && name.starts_with('_') {
+                    "Leave out the `_` at the start. What is not `public` stays in its file without it."
+                } else {
+                    "Rename this declaration and its uses."
+                },
             );
         }
     }
@@ -8557,6 +8564,9 @@ impl Checker<'_> {
                 Type::Named(name, args) if name == "String" && args.is_empty() => {
                     Some(Type::named("String"))
                 }
+                Type::Named(name, args) if name == "Bytes" && args.is_empty() => {
+                    Some(Type::named("Int"))
+                }
                 _ => None,
             };
             if let Some(item) = item {
@@ -11404,6 +11414,15 @@ impl Checker<'_> {
                         values.remove(0)
                     }
                     Type::Invalid => return Type::Invalid,
+                    _ if node.children[1].kind == K::Otherwise => {
+                        self.error(
+                            &node.children[1],
+                            "E_OTHERWISE_IRREFUTABLE",
+                            "Every value matches this pattern, so the otherwise block never runs.",
+                            "Remove otherwise, or use a pattern that can fail.",
+                        );
+                        return left;
+                    }
                     other => {
                         self.error(
                             node,
@@ -11416,6 +11435,15 @@ impl Checker<'_> {
                 };
                 let fallback = self.infer(&node.children[2], Some(&item));
                 let given = self.inference.resolve(&fallback);
+                // `let n := read() otherwise { return }`
+                if node.children[1].kind == K::Otherwise && given != Type::Never {
+                    self.error(
+                        &node.children[2],
+                        "E_OTHERWISE_EXIT",
+                        "The otherwise block must leave this path before the name can be used.",
+                        "Return, break or continue from the failing branch, or write `??` to give another value.",
+                    );
+                }
                 if fails
                     && is_option_type(&self.inference.resolve(&item))
                     && !is_option_type(&given)
@@ -11675,13 +11703,17 @@ impl Checker<'_> {
                             }
                         }
                     }
+                    // `bytes[i]` is the byte there, as `bytes.at(i)` gives it.
+                    Type::Named(name, args) if name == "Bytes" && args.is_empty() => {
+                        Type::named("Int")
+                    }
                     // s[i] reads one character as a String, like Array brackets (chosen 2026-11-08).
                     Type::Named(name, args) if name == "String" && args.is_empty() => {
                         Type::named("String")
                     }
                     Type::Invalid => Type::Invalid,
                     other => {
-                        let otherwise = "Brackets read arrays, lists and strings.";
+                        let otherwise = "Brackets read arrays, lists, strings and bytes.";
                         let (hint, fixes) = self.unwrap_hint(&node.children[0], &other, otherwise);
                         self.error_with_fixes(
                             node,
@@ -12889,6 +12921,21 @@ impl Checker<'_> {
         self.scopes.push(BTreeMap::new());
         if let Some(list) = node.child(K::LambdaParameters) {
             for (i, parameter) in list.children.iter().enumerate() {
+                // A function value has a type, and no type says what a left out argument is.
+                let value = parameter
+                    .children
+                    .iter()
+                    .skip_while(|child| child.kind != K::Name)
+                    .skip(1)
+                    .find(|child| !is_type(child.kind) && child.kind != K::Proposition);
+                if let Some(value) = value {
+                    self.error(
+                        value,
+                        "E_LAMBDA_DEFAULT",
+                        "A parameter of a function value cannot have a default, since each call passes all arguments.",
+                        "Leave the default out, or write a `function` of its own.",
+                    );
+                }
                 let name = self.named_child(parameter);
                 let mut ty =
                     if let Some(annotation) = parameter.children.iter().find(|n| is_type(n.kind)) {
@@ -13429,7 +13476,7 @@ impl Checker<'_> {
                             "Operators from different families need parentheses.",
                             "Parenthesize each arithmetic, bitwise, comparison or logical group.",
                         );
-                        break;
+                        return Type::Invalid;
                     }
                 }
             }
@@ -13785,7 +13832,7 @@ impl Checker<'_> {
         if !(numeric(&ty)
             || nat_comparison
             || list_concat
-            || operator == "+" && ty == Type::named("String"))
+            || operator == "+" && (ty == Type::named("String") || ty == Type::named("Bytes")))
             && ty != Type::Invalid
         {
             self.error(
@@ -14710,7 +14757,15 @@ impl Checker<'_> {
         let is_to_array = self.resolved_calls.get(&node.span).is_some_and(
             |call| matches!(&call.target, Callable::Builtin(name) if name.ends_with(".toArray")),
         );
-        if is_to_array {
+        // Only here is it known that the `T` of a function has `T : Copy`.
+        let copied = match self.inference.resolve(result) {
+            Type::Named(_, args) if args.len() == 1 => {
+                matches!(&args[0], Type::Rigid(_) | Type::Parameter(_))
+                    && crate::types::copies(&args[0])
+            }
+            _ => false,
+        };
+        if is_to_array && !copied {
             self.to_array_results.push((node.span, result.clone()));
         }
     }
@@ -18048,7 +18103,7 @@ impl Checker<'_> {
         }
         if ty == "double" && args.is_empty() {
             match name {
-                "abs" | "sqrt" | "floor" | "ceil" | "round" => {
+                "abs" | "sqrt" | "exp" | "floor" | "ceil" | "round" => {
                     return function(vec![], Type::named("double"));
                 }
                 "min" | "max" | "pow" => {

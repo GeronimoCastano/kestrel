@@ -908,7 +908,7 @@ impl Emitter<'_> {
                 "",
                 "",
             )?,
-            "fs.exists" => format!("k_fs_exists({})", arg(0)),
+            "fs.exists" | "fs.rt.exists" => format!("k_fs_exists({})", arg(0)),
             "fs.resource.path" => format!("k_fs_resource_path({})", arg(0)),
             "fs.resource.resolve" => fallible(
                 format!("k_fs_resource_resolve({}, &text_, &error_)", arg(0)),
@@ -916,7 +916,7 @@ impl Emitter<'_> {
                 "KString text_;",
             )?,
             "fs.resource.exists" => format!("k_fs_resource_exists({})", arg(0)),
-            "fs.isDir" => format!("k_fs_is_dir({})", arg(0)),
+            "fs.isDir" | "fs.rt.isDir" => format!("k_fs_is_dir({})", arg(0)),
             "fs.modified" => fallible(
                 format!("k_fs_modified({}, &seconds_, &error_)", arg(0)),
                 "seconds_",
@@ -968,9 +968,12 @@ impl Emitter<'_> {
             "process.rt.resize" => format!("k_child_resize({})", args.join(", ")),
             "process.rt.stop" => format!("k_child_end({}, {})", arg(0), arg(1)),
             "process.rt.foreground" => format!("k_child_foreground({})", arg(0)),
+            "fs.rt.isLink" => format!("k_fs_is_link({})", arg(0)),
             "fs.rt.realPath" => format!("k_fs_real_path({})", arg(0)),
             "fs.createDirs" => fallible(format!("k_fs_create_dirs({}, &error_)", arg(0)), "", "")?,
-            "fs.remove" => fallible(format!("k_fs_remove({}, &error_)", arg(0)), "", "")?,
+            "fs.remove" | "fs.rt.remove" => {
+                fallible(format!("k_fs_remove({}, &error_)", arg(0)), "", "")?
+            }
             "fs.rename" => fallible(
                 format!("k_fs_rename({}, {}, &error_)", arg(0), arg(1)),
                 "",
@@ -2158,6 +2161,7 @@ impl Emitter<'_> {
                     "abs" if *input == Ty::Int => format!("k_abs_int({}, {at})", args[0]),
                     "abs" => format!("fabs({})", args[0]),
                     "sqrt" => format!("sqrt({})", args[0]),
+                    "exp" => format!("exp({})", args[0]),
                     "pow" => format!("pow({}, {})", args[0], args[1]),
                     "assertError" => format!(
                         "({{ if (!({})) k_check_failed(\"assertError\", K_TEXT(\"Expected an Error, received a success value\"), {at}); }})",

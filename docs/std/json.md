@@ -34,6 +34,19 @@ every digit.
 An object keeps its fields in the order the text gives them, and `stringify`
 writes them in that order.
 
+### Reading without a type
+
+`at` follows a name in an object or a position in an array, and gives `JNull` for what is not there. `asString`,
+`asDouble`, `asInt` and `asBool` give an Option, and `items` the values of an array.
+
+```kestrel
+import std.json
+
+let reply := json.parse("{\"data\": {\"tags\": [\"a\", \"b\"]}}")?
+print(reply.at("data").at("tags").at(1).asString())   // Some(b)
+print(reply.at("data").at("name").asString())         // None
+```
+
 ## Functions
 
 ### `parse(text : String) : Json or Error`

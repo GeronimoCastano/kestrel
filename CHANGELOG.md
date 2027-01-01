@@ -6,6 +6,20 @@ bumps the minor number.
 
 ## Unreleased
 
+- `let n := read() otherwise { return }` takes the value of a `T or Error` or an Option, and leaves when there is none.
+- An object that owns a function value moves out of its owner, as in `if let Some(job) := queue.next() { done.append(job) }`. A class
+  whose constructor takes the function with `move` owns it. It counted as borrowed from the queue.
+- A `Mutex` can be locked beside a task that uses it. `toArray` works where `T : Copy`.
+- `Bytes` has an index, `for (b in bytes)`, `+` and the methods of a sequence. Int has `wrappingAdd`, `wrappingMultiply` and
+  `shiftRightUnsigned`, a hexadecimal or binary literal may fill all 64 bits, and a double has `exp`. An Option has `any`.
+- `json.parse(text)?.at("data").at(0).asString()` reads JSON without a type. What is missing gives `JNull`, and None at the end.
+- A String has `withoutAccents`, and `naturalKey` to sort "Lesson 2" before "Lesson 10".
+- `fs.removeAll` removes a folder with what is in it. A link in it goes, and what it points to stays. `binary.decompress` reads zlib
+  data, and `binary.decompressUpTo` takes a limit instead of the exact size. A response of `std.http` has `text`.
+- A locale keeps the day a week starts with in countries without data of their own, and `en-DE` writes dates and times as in Europe.
+- Inside `(` and `[` a line may start with an operator. A method may be called `then`, `move` or `has`.
+- Two modules may export a type of the same name as long as the file does not say it. A module of `KESTREL_LIBRARY_PATH` comes
+  before the complaint about a folder of that name. C functions with `_Nullable` or `_Nonnull` in their types can be called.
 - Names of two words are in camelCase everywhere, as `isBoundary` was. The old spellings are gone, and the error for one names the new
   one. On a String: `isAlpha`, `isAlnum`, `isDigit`, `isDecimal`, `isNumeric`, `isSpace`, `isUpper`, `isLower`, `isTitle`, `isAscii`,
   `isPrintable`, `isIdentifier`, `caseFold`, `swapCase`, `expandTabs`, `splitLines`, `removePrefix`, `removeSuffix`, `lStrip`,

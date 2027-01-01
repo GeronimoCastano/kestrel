@@ -567,11 +567,25 @@ public function decodeInts(bytes : Bytes, kind : String) : Array[Int] = rt.decod
 public function encodeInts(values : Array[Int], kind : String) : Bytes =
     rt.encodeWhole(values, kind)
 
-/// Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `snappy`,
-/// `lz4` (one block without a frame) or `zstd`. Damaged data is an error.
+/// Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `zlib`,
+/// `snappy`, `lz4` (one block without a frame) or `zstd`. Damaged data is an error.
 public function decompress(bytes : Bytes, format : String, size : Int) : Bytes or Error {
-    if !["deflate", "gzip", "snappy", "lz4", "zstd"].contains(format) {
+    if !["deflate", "gzip", "zlib", "snappy", "lz4", "zstd"].contains(format) {
         return RuntimeError.Contract(f"std.binary: no format {format}")
     }
     rt.unpack(bytes, format, size)?
+}
+
+/// Unpacks compressed `bytes` whose size nobody wrote down. `format` is `deflate`, `gzip` or `zlib`.
+/// More than `atMost` bytes are an error, so a small file cannot fill the memory.
+public function decompressUpTo(
+    bytes : Bytes,
+    format : String,
+    atMost : Int = 268435456,
+) : Bytes or Error {
+    if !["deflate", "gzip", "zlib"].contains(format) {
+        return RuntimeError.Contract(f"std.binary: {format} needs the size of the result")
+    }
+    if atMost < 0 { return RuntimeError.Contract("std.binary: atMost is below 0") }
+    rt.unpack(bytes, format, -1 - atMost)?
 }

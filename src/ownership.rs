@@ -594,6 +594,7 @@ impl Pass<'_> {
         self.jumps.clear();
         self.tasks.clear();
         self.diagnostics.clear();
+        self.dependency_answers.borrow_mut().clear();
         self.owned_returns.clear();
         self.lent.clear();
         self.taken.clear();
@@ -944,7 +945,7 @@ impl Pass<'_> {
         {
             return *answer;
         }
-        let answer = self.dependencies_within(ty, &mut BTreeSet::new(), 64);
+        let answer = self.dependencies_within(ty, &mut BTreeSet::new(), 64, false);
         if let Some(name) = kept {
             self.dependency_answers
                 .borrow_mut()
@@ -972,11 +973,31 @@ impl Pass<'_> {
         }
     }
 
-    fn dependencies_within(&self, ty: &Type, seen: &mut BTreeSet<String>, depth: usize) -> bool {
+    /// Whether the function values in a class own what they use. A field takes one that borrows only in
+    /// a constructor, and a constructor that keeps a borrow says so in its summary.
+    fn owns_functions(&self, class: &str) -> bool {
+        let environment = &self.checked.environment;
+        let key = (class.to_owned(), "new".to_owned());
+        environment
+            .definitions
+            .get(class)
+            .is_some_and(|definition| definition.kind == K::Class && definition.parent.is_none())
+            && (self.signatures.contains_key(&key) || environment.calls.contains_key(&key))
+            && self.summary(&key).is_none_or(|sources| sources.is_empty())
+    }
+
+    fn dependencies_within(
+        &self,
+        ty: &Type,
+        seen: &mut BTreeSet<(String, bool)>,
+        depth: usize,
+        owned: bool,
+    ) -> bool {
         if depth == 0 {
             return true;
         }
         match ty {
+            Type::Function(_) | Type::Overloaded(_) if owned => false,
             Type::Function(_) | Type::Overloaded(_) | Type::Borrow(_) | Type::StoredView(_) => true,
             Type::Named(name, _)
                 if matches!(name.as_str(), "ArenaRef" | "CPointer" | "CConstPointer") =>
@@ -986,13 +1007,14 @@ impl Pass<'_> {
             Type::Named(name, args) => {
                 if args
                     .iter()
-                    .any(|ty| self.dependencies_within(ty, seen, depth - 1))
+                    .any(|ty| self.dependencies_within(ty, seen, depth - 1, owned))
                 {
                     return true;
                 }
-                if !seen.insert(name.clone()) {
+                if !seen.insert((name.clone(), owned)) {
                     return false;
                 }
+                let owned = owned || self.owns_functions(name);
                 self.checked
                     .environment
                     .definitions
@@ -1004,18 +1026,18 @@ impl Pass<'_> {
                             .chain(definition.variants.iter().flat_map(|case| &case.fields))
                             .chain(definition.parent.iter())
                             .chain(definition.alias.iter())
-                            .any(|ty| self.dependencies_within(ty, seen, depth - 1))
+                            .any(|ty| self.dependencies_within(ty, seen, depth - 1, owned))
                     })
             }
             Type::Tuple(items) | Type::Union(items) => items
                 .iter()
-                .any(|ty| self.dependencies_within(ty, seen, depth - 1)),
+                .any(|ty| self.dependencies_within(ty, seen, depth - 1, owned)),
             Type::Dynamic(inner)
             | Type::Indexed(inner, _)
             | Type::Lazy(inner, _)
             | Type::Cursor(inner, _)
             | Type::Guard(inner)
-            | Type::Associated(inner, _) => self.dependencies_within(inner, seen, depth - 1),
+            | Type::Associated(inner, _) => self.dependencies_within(inner, seen, depth - 1, owned),
             // A `T : Copy` parameter holds no borrows.
             Type::Parameter(name) | Type::Rigid(name) => !crate::types::copy_parameter(name),
             Type::Variable(_) => true,
@@ -1559,55 +1581,53 @@ impl Pass<'_> {
             Root::Global(_) => "script value".to_owned(),
         };
         match canonical.root {
-            Root::Binding(id) => {
-                match self.bindings[id].origin.clone() {
-                    Origin::Owned if !self.bindings[id].loans.is_empty() => {
-                        let binding = self.bindings[id].clone();
-                        let what = self.describe(&binding.loans);
-                        self.error(
-                            span,
-                            "E_MOVE_BORROWED",
-                            format!(
-                                "`{}` holds a borrow of {what}, so it cannot be handed over.",
-                                binding.name
-                            ),
-                            "Pass it to a borrowing parameter, or build an owned value instead.",
-                        );
+            Root::Binding(id) => match self.bindings[id].origin.clone() {
+                Origin::Owned if !self.bindings[id].loans.is_empty() => {
+                    let binding = self.bindings[id].clone();
+                    let what = self.describe(&binding.loans);
+                    self.error(
+                        span,
+                        "E_MOVE_BORROWED",
+                        format!(
+                            "`{}` holds a borrow of {what}, so it cannot be handed over.",
+                            binding.name
+                        ),
+                        "Pass it to a borrowing parameter, or build an owned value instead.",
+                    );
+                }
+                Origin::Owned => {
+                    self.taken.insert(span);
+                    self.mark_moved(&canonical, span);
+                    if canonical != *place {
+                        self.mark_moved(place, span);
                     }
-                    Origin::Owned => {
-                        self.taken.insert(span);
-                        self.mark_moved(&canonical, span);
-                        if canonical != *place {
-                            self.mark_moved(place, span);
-                        }
-                        self.event(&canonical, span, "moved");
-                    }
-                    Origin::Param => {
-                        let name = root_name(self);
-                        self.error(
+                    self.event(&canonical, span, "moved");
+                }
+                Origin::Param => {
+                    let name = root_name(self);
+                    self.error(
                         span,
                         "E_MOVE_BORROWED",
                         format!("`{name}` is a borrowed parameter, so this function cannot hand it over."),
                         "Declare the parameter as `move name : Type` to take ownership, or pass the value to a borrowing parameter.",
                     );
-                    }
-                    Origin::View => {
-                        let binding = self.bindings[id].clone();
-                        if binding.lambda {
-                            self.lambda_escape(span, &binding.loans);
-                        } else {
-                            let what = self.describe(&binding.loans);
-                            self.error(
+                }
+                Origin::View => {
+                    let binding = self.bindings[id].clone();
+                    if binding.lambda {
+                        self.lambda_escape(span, &binding.loans);
+                    } else {
+                        let what = self.describe(&binding.loans);
+                        self.error(
                             span,
                             "E_MOVE_BORROWED",
                             format!("`{}` borrows {what}, so it cannot be handed over.", binding.name),
-                            "Pass it to a borrowing parameter, or build an owned value instead.",
+                            "Pass it to a borrowing parameter, or build an owned value instead. An item of a List stays in it, and `xs[i:i + 1]` is a List of that item alone.",
                         );
-                        }
                     }
-                    Origin::Part(_) => unreachable!(),
                 }
-            }
+                Origin::Part(_) => unreachable!(),
+            },
             Root::This | Root::Global(_) => {
                 let name = root_name(self);
                 self.error(
@@ -1722,6 +1742,35 @@ impl Pass<'_> {
         if lambda {
             self.lambda_escape(span, &loans);
             return;
+        }
+        // An object of a subclass may borrow where its parent cannot, and the caller sees the parent.
+        if let Some(ty) = self.type_of(span)
+            && let Type::Named(name, _) = ty
+            && self
+                .checked
+                .environment
+                .definitions
+                .get(name)
+                .is_some_and(|definition| {
+                    definition.kind == K::Class && definition.parent.is_some()
+                })
+            && !contains_borrow(ty)
+            && loans
+                .iter()
+                .any(|loan| matches!(loan, Loan::This(_) | Loan::Param(_) | Loan::Captures(_)))
+            && !matches!(
+                value.place.as_ref().map(|place| &place.root),
+                Some(Root::This)
+            )
+            && self.holds_dependencies(ty)
+        {
+            let what = self.describe(&loans);
+            self.error(
+                span,
+                "E_BORROW_ESCAPE",
+                format!("This object of a subclass borrows {what}, which its caller cannot see."),
+                "Give the constructor a `move` parameter, so that the object owns what it uses.",
+            );
         }
         self.frames.last_mut().unwrap().returns_borrow = true;
         let frame = self.frame().id;
@@ -3361,6 +3410,13 @@ impl Pass<'_> {
                 span.start >= task.span.end && span.end <= scope.end && !inside_task(span)
             };
             let line = self.line(task.span);
+            let shared = self.uses.get(&task.owner).is_some_and(|uses| {
+                uses.iter().any(|span| match self.type_of(*span) {
+                    Some(Type::Borrow(inner)) => is_mutex(inner),
+                    Some(ty) => is_mutex(ty),
+                    None => false,
+                })
+            });
             let clash = if task.exclusive {
                 self.uses
                     .get(&task.owner)
@@ -3370,7 +3426,9 @@ impl Pass<'_> {
                 self.events
                     .iter()
                     .find(|e| {
+                        // A Mutex is there to be changed by both sides.
                         !e.captured
+                            && (!shared || matches!(e.what, "reassigned" | "moved"))
                             && e.owner == task.owner
                             && overlap(&e.path, &task.path)
                             && after(&e.span)
@@ -4423,7 +4481,7 @@ impl Pass<'_> {
             .get(&node.span)
             .is_some_and(|call| {
                 matches!(&call.target, crate::resolution::Callable::Builtin(name)
-                if matches!(name.as_str(), "std.core.Array.pop" | "std.core.MutMap.remove"))
+                if matches!(name.as_str(), "std.core.Array.pop" | "std.core.Array.remove" | "std.core.MutMap.remove"))
             })
         {
             return Value::owned(false);
@@ -5510,6 +5568,10 @@ fn task_result_borrows(task: Option<&Type>) -> bool {
 }
 
 /// Whether a type is made of copied values and errors only.
+fn is_mutex(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name, _) if name.rsplit('.').next() == Some("Mutex"))
+}
+
 fn self_contained(ty: &Type) -> bool {
     match ty {
         Type::Named(name, _) if name == "Error" => true,
