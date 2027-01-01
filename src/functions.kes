@@ -1,5 +1,8 @@
+/// Gives its argument back.
 public function identity[T](x : T) : T = x
 
+/// The function that calls `g` and then `f` with the result.
 public function compose[A, B, C](move f : B -> C, move g : A -> B) : A -> C = move x => f(g(x))
 
+/// Gives the first argument back and ignores the second.
 public function constant[A, B](value : B, ignored : A) : B = value

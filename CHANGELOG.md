@@ -6,6 +6,8 @@ bumps the minor number.
 
 ## Unreleased
 
+- The editor describes every function and type of the libraries, and so does `kestrel lsp` for what the compiler provides, such as
+  `byteLength` and `fs.readFile`. 889 of them showed only their signature. Wrong lines in the plotting reference are corrected.
 - The editor offers `exp` after a `double`, and the methods of a `List` after `Bytes`.
 - `Bytes` cross to a C function that takes `const uint8_t *` and a length, without a copy, and `readBytes` reads from a pointer to
   `unsigned char`. Such a pair was a pointer and a number before. A number from C can be printed, and a constant from a header can be a

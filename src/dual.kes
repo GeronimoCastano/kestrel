@@ -20,32 +20,42 @@ public record Dual(value : double, derivative : double) {
         RightDivisible[double],
     )
 
+    /// The sum, with its derivative.
     public function add(other : Dual) : Dual =
         Dual(this.value + other.value, this.derivative + other.derivative)
 
+    /// The sum, with its derivative.
     public function add(other : double) : Dual = Dual(this.value + other, this.derivative)
 
+    /// The sum, for `2.0 + x`.
     public function rightAdd(left : double) : Dual = Dual(left + this.value, this.derivative)
 
+    /// The difference, with its derivative.
     public function subtract(other : Dual) : Dual =
         Dual(this.value - other.value, this.derivative - other.derivative)
 
+    /// The difference, with its derivative.
     public function subtract(other : double) : Dual = Dual(this.value - other, this.derivative)
 
+    /// The difference, for `2.0 - x`.
     public function rightSubtract(left : double) : Dual = Dual(left - this.value, -this.derivative)
 
+    /// The product, with its derivative by the product rule.
     public function multiply(other : Dual) : Dual =
         Dual(
             this.value * other.value,
             this.derivative * other.value + this.value * other.derivative,
         )
 
+    /// The product, with its derivative by the product rule.
     public function multiply(other : double) : Dual =
         Dual(this.value * other, this.derivative * other)
 
+    /// The product, for `2.0 * x`.
     public function rightMultiply(left : double) : Dual =
         Dual(left * this.value, left * this.derivative)
 
+    /// The quotient, with its derivative by the quotient rule.
     public function divide(other : Dual) : Dual {
         let denominator := other.value * other.value
         return Dual(
@@ -54,20 +64,25 @@ public record Dual(value : double, derivative : double) {
         )
     }
 
+    /// The quotient, with its derivative by the quotient rule.
     public function divide(other : double) : Dual =
         Dual(this.value / other, this.derivative / other)
 
+    /// The quotient, for `2.0 / x`.
     public function rightDivide(left : double) : Dual =
         Dual(left / this.value, -left * this.derivative / (this.value * this.value))
 
+    /// The opposite value, with its derivative.
     public function negate() : Dual = Dual(-this.value, -this.derivative)
 
+    /// The value raised to a constant exponent, with its derivative.
     public function power(exponent : double) : Dual =
         Dual(
             math.pow(this.value, exponent),
             exponent * math.pow(this.value, exponent - 1.0) * this.derivative,
         )
 
+    /// The value raised to a constant exponent, with its derivative.
     public function power(exponent : Int) : Dual = this.power(exponent.toDouble())
 
     /// `this` raised to a constant exponent; the same rule as `power`.

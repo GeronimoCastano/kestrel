@@ -9,8 +9,8 @@ const ALPHABET : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 
 const URL_ALPHABET : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-// Base64 text. `urlSafe` writes `-` and `_` and leaves out the `=` padding, as RFC 4648
-// section 5 does for URLs and file names.
+/// Base64 text. `urlSafe` writes `-` and `_` and leaves out the `=` padding, as RFC 4648
+/// section 5 does for URLs and file names.
 public function base64Encode(data : Bytes, urlSafe : Bool = false) : String {
     let alphabet := if urlSafe then URL_ALPHABET else ALPHABET
     let length := data.length()
@@ -34,6 +34,7 @@ public function base64Encode(data : Bytes, urlSafe : Bool = false) : String {
     return parts.join("")
 }
 
+/// The Base64 form of the text's UTF-8 bytes.
 public function base64Encode(text : String, urlSafe : Bool = false) : String =
     base64Encode(text.bytes(), urlSafe)
 
@@ -44,8 +45,8 @@ function sextet(b : Int, urlSafe : Bool) : Int =
     else if b == (if urlSafe then 45 else 43) then 62
     else if b == (if urlSafe then 95 else 47) then 63 else -1
 
-// The bytes that Base64 text stands for. `urlSafe` reads the URL form, where the padding is
-// optional.
+/// The bytes that Base64 text stands for. `urlSafe` reads the URL form, where the padding is
+/// optional.
 public function base64DecodeBytes(text : String, urlSafe : Bool = false) : Bytes or Error {
     let mut clean := text.replace("\n", "").replace("\r", "")
     let rest := clean.byteLength() % 4
@@ -91,6 +92,7 @@ public function base64DecodeBytes(text : String, urlSafe : Bool = false) : Bytes
     return Bytes(bytes.toList())
 }
 
+/// The text that Base64 stands for. `urlSafe` reads the URL form, where the padding is optional.
 public function base64Decode(text : String, urlSafe : Bool = false) : String or Error =
     decoded(base64DecodeBytes(text, urlSafe)?)
 
@@ -102,9 +104,10 @@ function decoded(data : Bytes) : String or Error {
     }
 }
 
+/// The UTF-8 bytes of the text as pairs of hex digits.
 public function hexEncode(text : String) : String = text.bytes().toHex()
 
-// The bytes that pairs of hex digits stand for.
+/// The bytes that pairs of hex digits stand for.
 public function hexDecodeBytes(text : String) : Bytes or Error {
     if text.byteLength() % 2 != 0 {
         return Error("Hex text has an odd length")
@@ -123,14 +126,15 @@ public function hexDecodeBytes(text : String) : Bytes or Error {
     return Bytes(bytes.toList())
 }
 
+/// The text that pairs of hex digits stand for.
 public function hexDecode(text : String) : String or Error = decoded(hexDecodeBytes(text)?)
 
 function nibble(b : Int) : Int =
     if b >= 48 && b <= 57 then b - 48
     else if b >= 65 && b <= 70 then b - 55 else if b >= 97 && b <= 102 then b - 87 else -1
 
-// RFC 3986 percent encoding over the UTF-8 bytes: the unreserved set stays as
-// it is and every other byte becomes %XX with uppercase hex digits.
+/// RFC 3986 percent encoding over the UTF-8 bytes: the unreserved set stays as
+/// it is and every other byte becomes %XX with uppercase hex digits.
 public function percentEncode(text : String) : String {
     let parts : Array[String] = Array.empty()
     for (b in text.bytes().toList()) {
@@ -143,7 +147,7 @@ public function percentEncode(text : String) : String {
     return parts.join("")
 }
 
-// RFC 3986 percent decoding. A `+` stays a `+`; only %XX escapes change.
+/// RFC 3986 percent decoding. A `+` stays a `+`; only %XX escapes change.
 public function percentDecode(text : String) : String or Error {
     let bytes : Array[Int] = Array.empty()
     let mut i := 0
@@ -168,19 +172,22 @@ public function percentDecode(text : String) : String or Error {
     return decoded(Bytes(bytes.toList())?)
 }
 
-// CRC-32 (IEEE 802.3), as zlib computes it.
+/// CRC-32 (IEEE 802.3), as zlib computes it.
 public function crc32(data : Bytes) : Int = rt.crc32(data)
 
+/// The CRC-32 of the text's UTF-8 bytes.
 public function crc32(text : String) : Int = crc32(text.bytes())
 
-// The SHA-256 digest, as 64 lowercase hex digits.
+/// The SHA-256 digest, as 64 lowercase hex digits.
 public function sha256(data : Bytes) : String = rt.sha256(data).toHex()
 
+/// The SHA-256 digest of the text's UTF-8 bytes, as 64 lowercase hex digits.
 public function sha256(text : String) : String = sha256(text.bytes())
 
-// HMAC-SHA256, as RFC 2104 defines it. Only somebody with the key can make or check it.
+/// HMAC-SHA256, as RFC 2104 defines it. Only somebody with the key can make or check it.
 public function hmacSha256(key : Bytes, message : Bytes) : String = rt.hmac(key, message).toHex()
 
+/// The HMAC-SHA256 of a text, with a text as the key.
 public function hmacSha256(key : String, message : String) : String =
     hmacSha256(key.bytes(), message.bytes())
 
@@ -192,8 +199,8 @@ function randomBytes(mut rng : Rng) : Array[Int] {
     return bytes
 }
 
-// Whether two secrets are equal, in a time that does not depend on where they differ. With `==`,
-// an attacker could measure how much of a guess is right. Lengths are not hidden.
+/// Whether two secrets are equal, in a time that does not depend on where they differ. With `==`,
+/// an attacker could measure how much of a guess is right. Lengths are not hidden.
 public function sameSecret(a : Bytes, b : Bytes) : Bool {
     if a.length() != b.length() {
         return false
@@ -205,6 +212,7 @@ public function sameSecret(a : Bytes, b : Bytes) : Bool {
     return difference == 0
 }
 
+/// Whether two secret texts are equal, in a time that does not depend on where they differ.
 public function sameSecret(a : String, b : String) : Bool = sameSecret(a.bytes(), b.bytes())
 
 function uuidText(bytes : Array[Int]) : String {
@@ -218,11 +226,11 @@ function uuidText(bytes : Array[Int]) : String {
     return parts.join("")
 }
 
-// A random version 4 UUID: 122 random bits, with version 4 and the RFC 4122
-// variant bits set.
+/// A random version 4 UUID: 122 random bits, with version 4 and the RFC 4122
+/// variant bits set.
 public function uuidV4(mut rng : Rng) : String = version4(randomBytes(rng))
 
-// A version 4 UUID from the system's secure random source, which nobody can guess.
+/// A version 4 UUID from the system's secure random source, which nobody can guess.
 public function uuidV4() : String with Effects = version4(secureBytes(16).toList().toArray())
 
 function version4(move bytes : Array[Int]) : String {
@@ -231,11 +239,12 @@ function version4(move bytes : Array[Int]) : String {
     return uuidText(bytes)
 }
 
-// A version 7 UUID: a 48-bit big-endian Unix millisecond timestamp followed by
-// random bits, so values with increasing timestamps sort in text order.
+/// A version 7 UUID: a 48-bit big-endian Unix millisecond timestamp followed by
+/// random bits, so values with increasing timestamps sort in text order.
 public function uuidV7(unixMillis : Int, mut rng : Rng) : String =
     version7(unixMillis, randomBytes(rng))
 
+/// A version 7 UUID for a given Unix time in milliseconds.
 public function uuidV7(unixMillis : Int) : String with Effects =
     version7(unixMillis, secureBytes(16).toList().toArray())
 

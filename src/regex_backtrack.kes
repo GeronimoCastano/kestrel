@@ -80,6 +80,7 @@ class Letters {
     /// The set of the letters of words, or -1 until a pattern asks for their edges.
     public var word : Int = -1
     new() {}
+    /// Adds a class of letters, unless it is known already, and gives its number.
     public mut function add(key : String, all : List[(Int, Int)]) : Int {
         let id := this.from.length() - 1
         let base := id * 256
@@ -112,6 +113,7 @@ class Machine {
     public var steps : Int = 0
     public var failed : MutMap[Int, Bool] = MutMap()
     new() {}
+    /// Clears the machine for a search with this many registers.
     public mut function ready(registers : Int) : void {
         this.registers.clear()
         for (_ in 0..registers) { this.registers.append(-1) }
@@ -156,9 +158,11 @@ public class Patterns {
     public mut function join(ids : List[Int]) : Int {
         this.joined.append(ids); this.joined.length() - 1
     }
+    /// Sets the text that the next searches look through.
     public mut function over(text : String) : void {
         this.text = text.bytes().toList().toArray(); this.line += 1
     }
+    /// How many groups the last match has, the whole match included.
     public function groups() : Int = this.starts.length()
 
     /// The groups of the first match of a pattern in a text, the whole match first. Empty when nothing matches.
@@ -197,7 +201,7 @@ public class Patterns {
         at
     }
 
-    // The place of the first match before a limit. What an earlier search of the same line learned is not looked for again.
+    /// The place of the first match before a limit. What an earlier search of the same line learned is not looked for again.
     public mut function search(id : Int, from : Int, limit : Int, first : Bool, going : Bool) : Int {
         let known :=
             this.programs[id].line == this.line &&
@@ -233,7 +237,7 @@ public class Patterns {
         this.programs[id].clear = if found >= 0 then found else limit.max(s)
         found
     }
-    // Runs the winner once more for its groups.
+    /// Runs the winner once more for its groups.
     public mut function read(id : Int, at : Int, from : Int, first : Bool, going : Bool) : void {
         this.machine.ready(this.programs[id].registers)
         let end :=
@@ -590,6 +594,7 @@ class Unicode {
     public var known : MutMap[String, List[(Int, Int)]] = MutMap()
     new() {}
 
+    /// Reads the table of character classes, the first time only.
     public mut function load() : void {
         if this.starts.length() > 0 { return }
         let mut at := 0

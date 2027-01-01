@@ -5,8 +5,8 @@
 // order they were queued. The module imports nothing; it builds on the prelude's Array,
 // Deque, MinHeap, MutSet and MutMap.
 
-// An undirected graph. A node keeps the position where it was first added, and each
-// neighbor list keeps the order of the edges that built it.
+/// An undirected graph. A node keeps the position where it was first added, and each
+/// neighbor list keeps the order of the edges that built it.
 public class Graph[T : Equals + Copy] {
     private var values : Array[T]
     private var links : MutMap[T, List[T]]
@@ -18,8 +18,8 @@ public class Graph[T : Equals + Copy] {
         this.edgeTotal = 0
     }
 
-    // Adds the node. A node that is already there is left alone, so its position and
-    // its neighbors do not change.
+    /// Adds the node. A node that is already there is left alone, so its position and
+    /// its neighbors do not change.
     public mut function addNode(value : T) : void {
         if this.links.contains(value) {
             return
@@ -28,9 +28,9 @@ public class Graph[T : Equals + Copy] {
         this.links.put(value, [])
     }
 
-    // Adds an edge between two nodes, adding an endpoint that is missing. The edge joins
-    // the neighbor lists in the order the calls arrive. An edge that is already there, or
-    // a repeated self-loop, changes nothing.
+    /// Adds an edge between two nodes, adding an endpoint that is missing. The edge joins
+    /// the neighbor lists in the order the calls arrive. An edge that is already there, or
+    /// a repeated self-loop, changes nothing.
     public mut function addEdge(from : T, to : T) : void {
         this.addNode(from)
         this.addNode(to)
@@ -53,24 +53,26 @@ public class Graph[T : Equals + Copy] {
         this.links.put(from, list)
     }
 
-    // The nodes, in the order they were added.
+    /// The nodes, in the order they were added.
     public function nodes() : List[T] = this.values.toList()
 
-    // The nodes joined to `of`, in the order those edges were added. An unknown node has
-    // no neighbors, so the result is empty.
+    /// The nodes joined to `of`, in the order those edges were added. An unknown node has
+    /// no neighbors, so the result is empty.
     public function neighbors(of : T) : List[T] =
         match this.links.get(of) { Some(found) => found, None => [] }
 
+    /// Whether the node is in the graph.
     public function hasNode(value : T) : Bool = this.links.contains(value)
 
+    /// How many nodes the graph has.
     public function nodeCount() : Int = this.values.length()
 
-    // The number of edges. A self-loop counts once.
+    /// The number of edges. A self-loop counts once.
     public function edgeCount() : Int = this.edgeTotal
 }
 
-// A directed graph. A node keeps the position where it was first added, and each
-// successor list keeps the order of the edges that built it.
+/// A directed graph. A node keeps the position where it was first added, and each
+/// successor list keeps the order of the edges that built it.
 public class Digraph[T : Equals + Copy] {
     private var values : Array[T]
     private var links : MutMap[T, List[T]]
@@ -82,7 +84,7 @@ public class Digraph[T : Equals + Copy] {
         this.edgeTotal = 0
     }
 
-    // Adds the node. A node that is already there is left alone.
+    /// Adds the node. A node that is already there is left alone.
     public mut function addNode(value : T) : void {
         if this.links.contains(value) {
             return
@@ -91,8 +93,8 @@ public class Digraph[T : Equals + Copy] {
         this.links.put(value, [])
     }
 
-    // Adds the directed edge `from -> to`, adding an endpoint that is missing. An edge
-    // that is already there, or a repeated self-loop, changes nothing.
+    /// Adds the directed edge `from -> to`, adding an endpoint that is missing. An edge
+    /// that is already there, or a repeated self-loop, changes nothing.
     public mut function addEdge(from : T, to : T) : void {
         this.addNode(from)
         this.addNode(to)
@@ -112,25 +114,27 @@ public class Digraph[T : Equals + Copy] {
         this.links.put(from, list)
     }
 
-    // The nodes, in the order they were added.
+    /// The nodes, in the order they were added.
     public function nodes() : List[T] = this.values.toList()
 
-    // The nodes that `from` points to, in the order those edges were added. An unknown
-    // node has no successors, so the result is empty.
+    /// The nodes that `from` points to, in the order those edges were added. An unknown
+    /// node has no successors, so the result is empty.
     public function neighbors(from : T) : List[T] =
         match this.links.get(from) { Some(found) => found, None => [] }
 
+    /// Whether the node is in the graph.
     public function hasNode(value : T) : Bool = this.links.contains(value)
 
+    /// How many nodes the graph has.
     public function nodeCount() : Int = this.values.length()
 
-    // The number of edges. A self-loop counts once.
+    /// The number of edges. A self-loop counts once.
     public function edgeCount() : Int = this.edgeTotal
 }
 
-// The breadth-first order of the nodes reachable from `start`. `start` comes first, then
-// its neighbors in insertion order, then their neighbors, and so on. A node that appears
-// twice is listed once, at its first visit. An unknown `start` gives an empty list.
+/// The breadth-first order of the nodes reachable from `start`. `start` comes first, then
+/// its neighbors in insertion order, then their neighbors, and so on. A node that appears
+/// twice is listed once, at its first visit. An unknown `start` gives an empty list.
 public function breadthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T] {
     if !g.hasNode(start) {
         return []
@@ -141,8 +145,8 @@ public function breadthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[
     return out.toList()
 }
 
-// The breadth-first order of the nodes reachable from `start`, over directed edges.
-// An unknown `start` gives an empty list.
+/// The breadth-first order of the nodes reachable from `start`, over directed edges.
+/// An unknown `start` gives an empty list.
 public function breadthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T] {
     if !d.hasNode(start) {
         return []
@@ -153,10 +157,10 @@ public function breadthFirst[T : Equals + Copy](d : Digraph[T], start : T) : Lis
     return out.toList()
 }
 
-// The depth-first preorder of the nodes reachable from `start`: a node comes before the
-// nodes it reaches, and among a node's neighbors the first added is visited first. A node
-// that appears twice is listed once, at its first visit. An unknown `start` gives an
-// empty list.
+/// The depth-first preorder of the nodes reachable from `start`: a node comes before the
+/// nodes it reaches, and among a node's neighbors the first added is visited first. A node
+/// that appears twice is listed once, at its first visit. An unknown `start` gives an
+/// empty list.
 public function depthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T] {
     if !g.hasNode(start) {
         return []
@@ -167,7 +171,7 @@ public function depthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T]
     return out.toList()
 }
 
-// The depth-first preorder over directed edges. An unknown `start` gives an empty list.
+/// The depth-first preorder over directed edges. An unknown `start` gives an empty list.
 public function depthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T] {
     if !d.hasNode(start) {
         return []
@@ -178,9 +182,9 @@ public function depthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[
     return out.toList()
 }
 
-// A shortest path from `from` to `to` counted in edges, or `None` when either endpoint is
-// unknown or `to` cannot be reached. With several shortest paths, the walk that follows
-// insertion order comes back.
+/// A shortest path from `from` to `to` counted in edges, or `None` when either endpoint is
+/// unknown or `to` cannot be reached. With several shortest paths, the walk that follows
+/// insertion order comes back.
 public function shortestPath[T : Equals + Copy](g : Graph[T], from : T, to : T) : Option[List[T]] {
     if !g.hasNode(from) || !g.hasNode(to) {
         return None
@@ -188,8 +192,8 @@ public function shortestPath[T : Equals + Copy](g : Graph[T], from : T, to : T) 
     return pathFrom(x => g.neighbors(x), from, to)
 }
 
-// A shortest path over directed edges, or `None` when either endpoint is unknown or `to`
-// cannot be reached from `from`.
+/// A shortest path over directed edges, or `None` when either endpoint is unknown or `to`
+/// cannot be reached from `from`.
 public function shortestPath[T : Equals + Copy](d : Digraph[T], from : T, to : T) : Option[List[T]] {
     if !d.hasNode(from) || !d.hasNode(to) {
         return None
@@ -197,10 +201,10 @@ public function shortestPath[T : Equals + Copy](d : Digraph[T], from : T, to : T
     return pathFrom(x => d.neighbors(x), from, to)
 }
 
-// The length of the shortest path from `from` to every node it can reach, as distances
-// from `from`. A node that cannot be reached has no entry in the map. An unknown `from`
-// gives an empty map. Weights must be finite and non-negative; when a reachable edge
-// carries a negative weight the result is an empty map rather than a wrong distance.
+/// The length of the shortest path from `from` to every node it can reach, as distances
+/// from `from`. A node that cannot be reached has no entry in the map. An unknown `from`
+/// gives an empty map. Weights must be finite and non-negative; when a reachable edge
+/// carries a negative weight the result is an empty map rather than a wrong distance.
 public function dijkstra[T : Equals + Copy](
     g : Graph[T],
     from : T,
@@ -212,8 +216,8 @@ public function dijkstra[T : Equals + Copy](
     return distancesFrom(g.nodes(), x => g.neighbors(x), from, weight)
 }
 
-// The distance to every node reachable from `from` over directed edges. An unknown
-// `from` gives an empty map, and a reachable negative weight gives an empty map too.
+/// The distance to every node reachable from `from` over directed edges. An unknown
+/// `from` gives an empty map, and a reachable negative weight gives an empty map too.
 public function dijkstra[T : Equals + Copy](
     d : Digraph[T],
     from : T,
@@ -225,8 +229,8 @@ public function dijkstra[T : Equals + Copy](
     return distancesFrom(d.nodes(), x => d.neighbors(x), from, weight)
 }
 
-// A node order in which every edge points forward, or `None` when the digraph has a
-// cycle. Among the nodes that are ready to come next, the one added first comes first.
+/// A node order in which every edge points forward, or `None` when the digraph has a
+/// cycle. Among the nodes that are ready to come next, the one added first comes first.
 public function topologicalSort[T : Equals + Copy](d : Digraph[T]) : Option[List[T]] {
     let nodes := d.nodes()
     let counts : MutMap[T, Int] = MutMap()
@@ -263,9 +267,9 @@ public function topologicalSort[T : Equals + Copy](d : Digraph[T]) : Option[List
     return Some(out.toList())
 }
 
-// The connected components of an undirected graph. Components come in the order of their
-// first node, and the nodes inside one come in the order they were added. An empty graph
-// has no components.
+/// The connected components of an undirected graph. Components come in the order of their
+/// first node, and the nodes inside one come in the order they were added. An empty graph
+/// has no components.
 public function connectedComponents[T : Equals + Copy](g : Graph[T]) : List[List[T]] {
     let nodes := g.nodes()
     let componentOf : MutMap[T, Int] = MutMap()
@@ -280,9 +284,9 @@ public function connectedComponents[T : Equals + Copy](g : Graph[T]) : List[List
     return groupedByComponent(nodes, componentOf, nextId)
 }
 
-// The strongly connected components of a digraph. Components come in the order of their
-// first node, and the nodes inside one come in the order they were added. An empty
-// digraph has no components.
+/// The strongly connected components of a digraph. Components come in the order of their
+/// first node, and the nodes inside one come in the order they were added. An empty
+/// digraph has no components.
 public function stronglyConnected[T : Equals + Copy](d : Digraph[T]) : List[List[T]] {
     let nodes := d.nodes()
     let finished : Array[T] = Array.empty()
@@ -333,8 +337,8 @@ public function stronglyConnected[T : Equals + Copy](d : Digraph[T]) : List[List
     return groupedByComponent(nodes, finalOf, label)
 }
 
-// True when the undirected graph has a cycle: a self-loop, or a path that leaves a node
-// and comes back to it without reusing an edge.
+/// True when the undirected graph has a cycle: a self-loop, or a path that leaves a node
+/// and comes back to it without reusing an edge.
 public function hasCycle[T : Equals + Copy](g : Graph[T]) : Bool {
     let seen : MutSet[T] = MutSet()
     let parents : MutMap[T, T] = MutMap()
@@ -372,33 +376,33 @@ public function hasCycle[T : Equals + Copy](g : Graph[T]) : Bool {
     return false
 }
 
-// True when the digraph has a cycle, including a self-loop.
+/// True when the digraph has a cycle, including a self-loop.
 public function hasCycle[T : Equals + Copy](d : Digraph[T]) : Bool = topologicalSort(d).isNone()
 
-// What a search found. `path` runs from the start to a goal and `cost` is the sum of the
-// edge costs on it. `expanded` counts how many times the search took a state off the
-// frontier and expanded it, and `frontierPeak` is the largest number of entries the
-// frontier held at once, counting a state again each time a cheaper route reopened it. A
-// start that is already a goal gives `SearchResult([start], 0.0, 0, 0)`.
+/// What a search found. `path` runs from the start to a goal and `cost` is the sum of the
+/// edge costs on it. `expanded` counts how many times the search took a state off the
+/// frontier and expanded it, and `frontierPeak` is the largest number of entries the
+/// frontier held at once, counting a state again each time a cheaper route reopened it. A
+/// start that is already a goal gives `SearchResult([start], 0.0, 0, 0)`.
 public record SearchResult[T](path : List[T], cost : double, expanded : Int, frontierPeak : Int)
 
-// A plan from an AND/OR search. `Leaf` is a goal that needs no further work; `Branch` is
-// a state whose action must solve every plan in `children`, one for each member of the
-// chosen AND group. A branch with no children is an action with no subgoals.
+/// A plan from an AND/OR search. `Leaf` is a goal that needs no further work; `Branch` is
+/// a state whose action must solve every plan in `children`, one for each member of the
+/// chosen AND group. A branch with no children is an action with no subgoals.
 public enum PlanTree[T] {
     Leaf(T),
     Branch(T, List[PlanTree[T]]),
 }
 
-// A best-first path search. `start` is the first state, `isGoal` tells whether a state is
-// a goal, `expand` gives a state's successors with the cost of each edge, and `heuristic`
-// estimates the remaining cost from a state to a goal.
-//
-// A* returns a cheapest path when `heuristic` is admissible: it never overestimates the
-// real remaining cost and it is zero on a goal. It is `None` when no goal is reachable or
-// when a reachable edge has a negative cost, the case Dijkstra also refuses. Equal
-// priorities pop in the order their states were queued, so the same input gives the same
-// result every time.
+/// A best-first path search. `start` is the first state, `isGoal` tells whether a state is
+/// a goal, `expand` gives a state's successors with the cost of each edge, and `heuristic`
+/// estimates the remaining cost from a state to a goal.
+///
+/// A* returns a cheapest path when `heuristic` is admissible: it never overestimates the
+/// real remaining cost and it is zero on a goal. It is `None` when no goal is reachable or
+/// when a reachable edge has a negative cost, the case Dijkstra also refuses. Equal
+/// priorities pop in the order their states were queued, so the same input gives the same
+/// result every time.
 public function aStar[T : Equals + Copy](
     start : T,
     isGoal : T -> Bool,
@@ -406,11 +410,11 @@ public function aStar[T : Equals + Copy](
     heuristic : T -> double,
 ) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, 1.0, false)
 
-// Weighted A*: the same search as `aStar`, with the priority `cost + weight * heuristic`.
-// A weight of 1.0 is exactly `aStar`. A weight above 1.0 can expand fewer states and
-// returns a path whose cost is at most `weight` times the optimal one when the heuristic
-// is admissible, so it trades optimality for speed. The same `None` cases as `aStar`
-// apply.
+/// Weighted A*: the same search as `aStar`, with the priority `cost + weight * heuristic`.
+/// A weight of 1.0 is exactly `aStar`. A weight above 1.0 can expand fewer states and
+/// returns a path whose cost is at most `weight` times the optimal one when the heuristic
+/// is admissible, so it trades optimality for speed. The same `None` cases as `aStar`
+/// apply.
 public function weightedAStar[T : Equals + Copy](
     start : T,
     isGoal : T -> Bool,
@@ -419,10 +423,10 @@ public function weightedAStar[T : Equals + Copy](
     weight : double,
 ) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, weight, false)
 
-// Greedy best-first search: it orders the frontier by `heuristic` alone and ignores the
-// cost already paid when choosing the next state. It finds a path when one exists, but it
-// makes no optimality claim; the cost in the result is the real cost of the path it
-// found. Equal priorities pop in the order their states were queued.
+/// Greedy best-first search: it orders the frontier by `heuristic` alone and ignores the
+/// cost already paid when choosing the next state. It finds a path when one exists, but it
+/// makes no optimality claim; the cost in the result is the real cost of the path it
+/// found. Equal priorities pop in the order their states were queued.
 public function greedyBestFirst[T : Equals + Copy](
     start : T,
     isGoal : T -> Bool,
@@ -430,15 +434,15 @@ public function greedyBestFirst[T : Equals + Copy](
     heuristic : T -> double,
 ) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, 0.0, true)
 
-// An AND/OR plan search. `expand` gives the OR alternatives for a state, and each
-// alternative is an AND group: every member of the group must be solved for that
-// alternative to work. `isGoal` marks a state that needs no work. `cost` is charged once
-// for every expanded state, and leaves cost nothing.
-//
-// It returns the cheapest plan that exists. Alternatives and the members of a group are
-// tried in list order, and a tie in plan cost goes to the earlier alternative.
-// The result is `None` when no finite plan exists. A state that is already on the path is
-// not entered again, so a cycle cannot make the search run forever.
+/// An AND/OR plan search. `expand` gives the OR alternatives for a state, and each
+/// alternative is an AND group: every member of the group must be solved for that
+/// alternative to work. `isGoal` marks a state that needs no work. `cost` is charged once
+/// for every expanded state, and leaves cost nothing.
+///
+/// It returns the cheapest plan that exists. Alternatives and the members of a group are
+/// tried in list order, and a tie in plan cost goes to the earlier alternative.
+/// The result is `None` when no finite plan exists. A state that is already on the path is
+/// not entered again, so a cycle cannot make the search run forever.
 public function andOr[T : Equals + Copy](
     root : T,
     isGoal : T -> Bool,

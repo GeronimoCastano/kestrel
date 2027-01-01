@@ -13,3 +13,9 @@ for (const tool of ['generate_editor_metadata.js', 'export_builtins_metadata.js'
     assert.strictEqual(ran.status, 0, ran.stderr);
   });
 }
+
+test('everything public in the standard library has a description', () => {
+  const { entries } = require('../out/builtins.js');
+  const bare = entries.filter(entry => !(entry.documentation || '').trim()).map(entry => entry.signature);
+  assert.deepStrictEqual(bare, [], 'write a `///` line above these declarations');
+});

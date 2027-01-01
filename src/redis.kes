@@ -12,19 +12,20 @@
 import std.encoding
 import std.redis.rt as rt
 
-// What Redis answered to a command. The readers return an Error when the reply is of
-// another kind.
+/// What Redis answered to a command. The readers return an Error when the reply is of
+/// another kind.
 public record Reply(kind : String, value : String, items : List[Reply]) {
-    // Redis answers nil for a key that is not there.
+    /// Whether the reply is nil, which Redis gives for a key that is not there.
     public function isNull() : Bool = this.kind == "n"
 
-    // The reply as text. A number is given as its digits.
+    /// The reply as text. A number is given as its digits.
     public function string() : String or Error =
         match this.kind {
             "t" | "i" => this.value,
             _ => Error(f"std.redis: the reply is {this.name()}, not text"),
         }
 
+    /// The reply as an Int.
     public function int() : Int or Error =
         if this.kind == "t" || this.kind == "i" then this.number()
         else Error(f"std.redis: the reply is {this.name()}, not an integer")
@@ -35,6 +36,7 @@ public record Reply(kind : String, value : String, items : List[Reply]) {
             value => value,
         }
 
+    /// The replies of a list.
     public function list() : List[Reply] or Error =
         match this.kind {
             "l" => this.items,
@@ -79,10 +81,10 @@ function ownsConnection(command : String) : Bool =
         _ => false,
     }
 
-// An open store. Every task can use the same value at the same time.
+/// An open store. Every task can use the same value at the same time.
 public record Redis(id : Int) {
-    // Sends a command, one word for each argument, and gives the reply. The words travel apart,
-    // so text from a user never becomes a command. Redis's own refusal is an Error.
+    /// Sends a command, one word for each argument, and gives the reply. The words travel apart,
+    /// so text from a user never becomes a command. Redis's own refusal is an Error.
     public function command(words : List[String]) : Reply or Error with Effects {
         if words.isEmpty() || words[0].isEmpty() {
             return Error("std.redis: a command needs a name")
@@ -97,13 +99,13 @@ public record Redis(id : Int) {
         return reply
     }
 
-    // The text under a key, or None when the key is not there or has expired.
+    /// The text under a key, or None when the key is not there or has expired.
     public function get(key : String) : Option[String] or Error with Effects {
         let reply := this.command(["GET", key])?
         return if reply.isNull() then None else Some(reply.value)
     }
 
-    // Keeps a text under a key. It disappears after `seconds`, or stays when that is 0.
+    /// Keeps a text under a key. It disappears after `seconds`, or stays when that is 0.
     public function set(key : String, value : String, seconds : Int = 0) : void or
         Error with Effects {
             if seconds < 0 {
@@ -115,16 +117,16 @@ public record Redis(id : Int) {
                 )?
         }
 
-    // Removes a key. False means that it was not there.
+    /// Removes a key. False means that it was not there.
     public function delete(key : String) : Bool or Error with Effects =
         this.command(["DEL", key])?.int()? > 0
 
-    // Sends a message to everyone who is subscribed to the channel now, in any program. Returns
-    // how many received it. Redis does not keep it for later.
+    /// Sends a message to everyone who is subscribed to the channel now, in any program. Returns
+    /// how many received it. Redis does not keep it for later.
     public function publish(channel : String, message : String) : Int or Error with Effects =
         this.command(["PUBLISH", channel, message])?.int()
 
-    // Listens to one or more channels, on a connection of its own.
+    /// Listens to one or more channels, on a connection of its own.
     public function subscribe(channels : List[String]) : Subscription or Error with Effects {
         if channels.isEmpty() {
             return Error("std.redis: subscribe needs at least one channel")
@@ -132,17 +134,18 @@ public record Redis(id : Int) {
         return Subscription(rt.subscribe(this.id, ["SUBSCRIBE"] + channels)?)
     }
 
-    // Closes the connections. A command that is running finishes first.
+    /// Closes the connections. A command that is running finishes first.
     public function close() : void with Effects = rt.close(this.id)
 }
 
+/// A message that arrived on a channel.
 public record Message(channel : String, text : String)
 
-// Messages from the channels given to `subscribe`.
+/// Messages from the channels given to `subscribe`.
 public record Subscription(id : Int) {
-    // Waits for the next message. An Error means that no more will come: the subscription was
-    // closed, the task was cancelled or the connection was lost. After a loss, subscribe again.
-    // Messages that were sent in between are gone.
+    /// Waits for the next message. An Error means that no more will come: the subscription was
+    /// closed, the task was cancelled or the connection was lost. After a loss, subscribe again.
+    /// Messages that were sent in between are gone.
     public function receive() : Message or Error with Effects {
         // A message is the list "message", channel, text. Redis also confirms each channel.
         let mut parts := this.next()?
@@ -157,15 +160,16 @@ public record Subscription(id : Int) {
         return texts
     }
 
+    /// Stops listening and closes the connection.
     public function close() : void with Effects = rt.unsubscribe(this.id)
 }
 
 function badAddress(problem : String) : Error =  // The address may hold a password, so the message does not repeat it.
 Error(f"std.redis: {problem}. Write redis://user:password@host:port/database")
 
-// Opens `redis://host:port`, or `rediss://` for a secure connection. The user, password, port
-// and database number may be left out. `connections` is the most that this program opens at
-// once for commands. `timeoutMs` limits the wait for a connection and for each reply.
+/// Opens `redis://host:port`, or `rediss://` for a secure connection. The user, password, port
+/// and database number may be left out. `connections` is the most that this program opens at
+/// once for commands. `timeoutMs` limits the wait for a connection and for each reply.
 public function connect(
     address : String,
     connections : Int = 10,

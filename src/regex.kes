@@ -12,8 +12,8 @@
 
 import std.rx
 
-// One match. `start` and `end` count characters, as slice does; `startByte` and
-// `endByte` are the same span in bytes, for byteSlice.
+/// One match. `start` and `end` count characters, as slice does; `startByte` and
+/// `endByte` are the same span in bytes, for byteSlice.
 public record Match(
     text : String,
     start : Int,
@@ -23,7 +23,7 @@ public record Match(
     groups : List[String],
     present : List[Bool],
 ) {
-    // Group 0 is the whole match; a group that took no part gives None.
+    /// Group 0 is the whole match; a group that took no part gives None.
     public function group(index : Int) : Option[String] =
         if index < 0 ||
             index >= this.groups.length() ||
@@ -31,6 +31,7 @@ public record Match(
         else Some(this.groups.slice(index, index + 1).join(""))
 }
 
+/// A compiled pattern. `regex.compile` makes one and tells what is wrong with a bad pattern.
 public class Regex {
     public final pattern : String
 
@@ -57,11 +58,11 @@ public class Regex {
         return next
     }
 
-    // Whether the pattern matches somewhere in `text`.
+    /// Whether the pattern matches somewhere in `text`.
     public function isMatch(text : String) : Bool = !this.raw(text, 0).isEmpty()
 
-    // The first match at or after the byte `fromByte`, if any. `\b` and `^` still see the text
-    // before that byte.
+    /// The first match at or after the byte `fromByte`, if any. `\b` and `^` still see the text
+    /// before that byte.
     public function find(text : String, fromByte : Int = 0) : Option[Match] {
         if fromByte < 0 || fromByte > text.byteLength() {
             return None
@@ -73,14 +74,14 @@ public class Regex {
         return Some(build(text, found, text.byteSlice(0, at(found, 0)).length()))
     }
 
-    // Whether the whole of `text` matches.
+    /// Whether the whole of `text` matches.
     public function fullMatch(text : String) : Bool {
         let anchored := Regex("^(?:" + this.pattern + ")$")
         return anchored.isMatch(text)
     }
 
-    // Every match that does not overlap the one before it, left to right. The work grows
-    // with the length of the text and the number of matches, not their product.
+    /// Every match that does not overlap the one before it, left to right. The work grows
+    /// with the length of the text and the number of matches, not their product.
     public function findAll(text : String) : List[Match] {
         let raws : Array[List[Int]] = Array.empty()
         let starts : Array[Int] = Array.empty()
@@ -102,12 +103,12 @@ public class Regex {
         return [build(text, raws[i], starts[i]) for i in range(raws.length())]
     }
 
-    // `text` with every match replaced. In `replacement`, `$0` to `$9` insert a group and
-    // `$$` a dollar sign.
+    /// `text` with every match replaced. In `replacement`, `$0` to `$9` insert a group and
+    /// `$$` a dollar sign.
     public function replace(text : String, replacement : String) : String =
         this.replaceUpTo(text, replacement, -1)
 
-    // `text` with the first match replaced.
+    /// `text` with the first match replaced.
     public function replaceFirst(text : String, replacement : String) : String =
         this.replaceUpTo(text, replacement, 1)
 
@@ -136,7 +137,7 @@ public class Regex {
         return parts.join("")
     }
 
-    // The pieces of `text` between matches.
+    /// The pieces of `text` between matches.
     public function split(text : String) : List[String] {
         let pieces : Array[String] = Array.empty()
         let mut from := 0
@@ -205,7 +206,7 @@ function expand(replacement : String, found : Match) : String {
     return parts.join("")
 }
 
-// A Regex for `pattern`, or an Error that says what is wrong with it.
+/// A Regex for `pattern`, or an Error that says what is wrong with it.
 public function compile(pattern : String) : Regex or Error {
     let problem := rx.check(pattern)
     if !problem.isEmpty() {
@@ -214,7 +215,7 @@ public function compile(pattern : String) : Regex or Error {
     return Regex(pattern)
 }
 
-// Puts a backslash before every character that has a meaning in a pattern.
+/// Puts a backslash before every character that has a meaning in a pattern.
 public function escape(text : String) : String {
     let parts : Array[String] = Array.empty()
     for (i in range(text.length())) {

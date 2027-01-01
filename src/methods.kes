@@ -448,7 +448,7 @@ extend Set {
     }
 }
 
-// A cursor owns its String and produces one shared slice per step.
+/// The characters of a text, one at a time. `chars` and `graphemes` make one.
 public class TextCursor {
     has Iterator(Item = String), Iterable(Item = String)
     private final source : String
@@ -459,7 +459,9 @@ public class TextCursor {
         this.grapheme = grapheme
         this.at = 0
     }
+    /// The same characters from the start again.
     public function items() : TextCursor = TextCursor(this.source, this.grapheme)
+    /// The next character, or None at the end.
     public mut function next() : Option[String] {
         if this.at == this.source.byteLength() { return None }
         let start := this.at

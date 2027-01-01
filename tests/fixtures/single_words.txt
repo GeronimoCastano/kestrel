@@ -24,6 +24,7 @@ append
 apply
 area
 arg
+args
 array
 arrays
 arrow
@@ -144,8 +145,10 @@ count
 counts
 cov
 crc32
+create
 crop
 currency
+cwd
 cyan
 dark
 data
@@ -169,6 +172,7 @@ depth
 dequeue
 derive
 describe
+destination
 detach
 device
 diff
@@ -189,6 +193,7 @@ document
 documents
 done
 dot
+double
 download
 dpi
 drop
@@ -209,6 +214,7 @@ ends
 enqueue
 entries
 enumerate
+env
 epoch
 epsilon
 equals
@@ -219,6 +225,8 @@ eval
 events
 ewm
 execute
+exists
+exit
 exp
 expand
 expanding
@@ -293,6 +301,7 @@ heap
 heatmap
 heatmaps
 height
+help
 here
 hidden
 high
@@ -412,9 +421,11 @@ missing
 mod
 mode
 model
+modified
 module
 momentum
 money
+monotonic
 month
 months
 more
@@ -506,11 +517,13 @@ prefix
 prepend
 pretty
 prev
+print
 probabilities
 probability
 problem
 prod
 product
+program
 programs
 prompt
 property
@@ -523,6 +536,7 @@ query
 quotient
 radians
 rand
+range
 ranges
 rank
 read
@@ -588,6 +602,7 @@ select
 selected
 sem
 send
+sep
 separator
 sequence
 serial
@@ -613,6 +628,7 @@ sin
 sinh
 size
 skew
+sleep
 slice
 slope
 small
@@ -678,6 +694,7 @@ tanh
 target
 targets
 term
+terminal
 test
 text
 texts
@@ -689,6 +706,7 @@ time
 times
 title
 tokens
+tolerance
 tool
 top
 total

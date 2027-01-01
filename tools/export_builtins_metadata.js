@@ -64,7 +64,7 @@ const own = {};
 const ofType = {};
 for (const entry of [...builtins.entries, ...require(path.join(root, 'editors/vscode-kestrel/out/variable.js')).entries]) {
   if (entry.static && (!entry.module || entry.module === 'std.core')) {
-    (ofType[entry.static] ||= []).push([entry.name, entry.signature.slice(entry.static.length + 1), '']);
+    (ofType[entry.static] ||= []).push([entry.name, entry.signature.slice(entry.static.length + 1), entry.documentation || '']);
   }
   if (!entry.receiver || entry.field || (entry.module && entry.module !== 'std.core')) continue;
   const type = entry.receiver.replace(/\[.*/, '');
@@ -88,6 +88,17 @@ for (const type of TYPES.sort()) {
   const first = new Map();
   for (const entry of ofType[type] || []) if (!first.has(entry[0])) first.set(entry[0], entry);
   if (first.size) members[`${type}.static`] = [...first.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+}
+
+// The functions that the compiler provides for a module, which no source declares either.
+for (const module of ['std.core', 'std.fs', 'std.process', 'std.time', 'std.test', 'std.memory', 'std.json', 'std.args']) {
+  const found = new Map();
+  for (const entry of builtins.entries) {
+    if (entry.module !== module || entry.type || entry.receiver || entry.static || !entry.parameters || found.has(entry.name)) continue;
+    const at = entry.signature.startsWith(`${module}.`) ? module.length + 1 : 0;
+    found.set(entry.name, [entry.name, entry.signature.slice(at), entry.documentation || '']);
+  }
+  members[module] = [...found.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
 const output = { module: 'builtins', modules, functions, constructors, statics, methods, fields };

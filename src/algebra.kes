@@ -1,3 +1,5 @@
+/// A set with one operation that has an identity and an inverse for each element, with proofs of
+/// the laws.
 public trait Group {
     type Element
     function op(a : Element, b : Element) : Element
@@ -5,13 +7,16 @@ public trait Group {
     function inverse(a : Element) : Element
 }
 
+/// The integers modulo 2.
 public enum Z2 { Zero, One }
 
+/// Adds two numbers modulo 2.
 public function z2Plus(a : Z2, b : Z2) : Z2 = match a {
     Zero => b,
     One => match b { Zero => One, One => Zero },
 }
 
+/// The negative of a number modulo 2, which is the number itself.
 public function z2Neg(a : Z2) : Z2 = match a { Zero => Zero, One => One }
 
 public theorem z2PlusAssoc(
@@ -55,6 +60,7 @@ public theorem z2PlusAssoc(
     }
 }
 
+/// A set with addition and multiplication that obey the laws of a ring, with proofs.
 public trait Ring {
     type Element
     function zero() : Element
@@ -64,18 +70,23 @@ public trait Ring {
     function negate(a : Element) : Element
 }
 
+/// The integers modulo 2 as a group under addition.
 public class Z2Group {
     has Group(Element = Z2)
 
     new() {}
 
+    /// Adds two elements.
     public function op(a : Z2, b : Z2) : Z2 = z2Plus(a, b)
 
+    /// The element that changes nothing, which is zero.
     public function identity() : Z2 = Z2.Zero
 
+    /// The element that gives zero together with this one.
     public function inverse(a : Z2) : Z2 = z2Neg(a)
 }
 
+/// Multiplies two numbers modulo 2.
 public function z2Times(a : Z2, b : Z2) : Z2 = match a { Zero => Zero, One => b }
 
 public theorem z2PlusZeroL(a : Z2) : z2Plus(Z2.Zero, a) = a by {

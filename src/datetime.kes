@@ -6,11 +6,14 @@
 import std.datetime.rt as rt
 import std.time
 
+/// A date and time in UTC, to the second.
 public record DateTime(year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int)
 
+/// Whether the year has a 29 February.
 public function isLeapYear(year : Int) : Bool =
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 
+/// How many days the month has. January is 1.
 public function daysInMonth(year : Int, month : Int) : Int {
     if month == 2 {
         return if isLeapYear(year) then 29 else 28
@@ -29,7 +32,7 @@ function daysFromCivil(year : Int, month : Int, day : Int) : Int {
     return era * 146097 + doe - 719468
 }
 
-// The UTC date and time of a Unix time in seconds.
+/// The UTC date and time of a Unix time in seconds.
 public function fromUnix(seconds : Int) : DateTime {
     let days := (if seconds >= 0 then seconds else seconds - 86399) / 86400
     let rest := seconds - days * 86400
@@ -45,30 +48,34 @@ public function fromUnix(seconds : Int) : DateTime {
     return DateTime(year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+/// Seconds since 1970-01-01T00:00:00Z.
 public function toUnix(t : DateTime) : Int =
     daysFromCivil(t.year, t.month, t.day) * 86400 + t.hour * 3600 + t.minute * 60 + t.second
 
-// The current UTC time, to the second.
+/// The current UTC time, to the second.
 public function now() : DateTime with Effects {
     let seconds := match time.now().floor().checkedToInt() { n => n, _ => 0 }
     return fromUnix(seconds)
 }
 
-// How many seconds the computer's local time is ahead of UTC at a Unix time, by the rules
-// of that date: in Berlin it is 7200 in July and 3600 in December.
+/// How many seconds the computer's local time is ahead of UTC at a Unix time, by the rules
+/// of that date: in Berlin it is 7200 in July and 3600 in December.
 public function localOffset(seconds : Int) : Int with Effects = rt.localOffset(seconds)
 
-// 0 is Monday and 6 is Sunday.
+/// 0 is Monday and 6 is Sunday.
 public function dayOfWeek(t : DateTime) : Int = (daysFromCivil(t.year, t.month, t.day) + 3).mod(7)
 
+/// The time this many seconds later, or earlier for a negative number.
 public function addSeconds(t : DateTime, seconds : Int) : DateTime = fromUnix(toUnix(t) + seconds)
 
+/// The time this many days later, or earlier for a negative number.
 public function addDays(t : DateTime, days : Int) : DateTime = fromUnix(toUnix(t) + days * 86400)
 
-// ISO 8601 in UTC, such as "2026-11-15T09:30:00Z".
+/// ISO 8601 in UTC, such as "2026-11-15T09:30:00Z".
 public function format(t : DateTime) : String =
     f"{t.year:04d}-{t.month:02d}-{t.day:02d}T{t.hour:02d}:{t.minute:02d}:{t.second:02d}Z"
 
+/// The date alone, such as "2026-11-15".
 public function formatDate(t : DateTime) : String = f"{t.year:04d}-{t.month:02d}-{t.day:02d}"
 
 function digits(text : String, start : Int, count : Int) : Int or Error {
@@ -118,8 +125,8 @@ function offsetOf(zone : String, text : String) : Int or Error {
     return if sign == "+" then offset else -offset
 }
 
-// Reads "2026-11-15", "2026-11-15T09:30", "2026-11-15T09:30:00", "...Z" or "...+02:00" and
-// gives the UTC time. A fraction of a second is dropped.
+/// Reads "2026-11-15", "2026-11-15T09:30", "2026-11-15T09:30:00", "...Z" or "...+02:00" and
+/// gives the UTC time. A fraction of a second is dropped.
 public function parse(text : String) : DateTime or Error {
     if text.slice(4, 5) != "-" ||
         text.slice(7, 8) != "-" ||
@@ -182,9 +189,9 @@ const DAYS : List[String] =
 
 const CODES : String = "%Y %y %m %B %b %d %A %a %H %I %M %S %p %z %%"
 
-// Writes `t` in the order that `pattern` gives, with English names: "%d/%m/%Y" is 15/11/2026 and
-// "%A, %-d %B %Y" is Sunday, 15 November 2026. `-` after the `%` leaves out leading zeros.
-// `std.locale` writes dates the way people of a country do.
+/// Writes `t` in the order that `pattern` gives, with English names: "%d/%m/%Y" is 15/11/2026 and
+/// "%A, %-d %B %Y" is Sunday, 15 November 2026. `-` after the `%` leaves out leading zeros.
+/// `std.locale` writes dates the way people of a country do.
 public function format(t : DateTime, pattern : String) : String {
     let mut out := ""
     let mut at := 0
@@ -239,9 +246,9 @@ function named(text : String, start : Int, names : List[String]) : Option[(Int, 
     return None
 }
 
-// Reads text in the order that `pattern` gives, such as "15/11/2026" with "%d/%m/%Y". The codes
-// are those of `format`. A time with an offset (%z) becomes UTC. A part that the pattern leaves
-// out is 1970, January, 1 or midnight.
+/// Reads text in the order that `pattern` gives, such as "15/11/2026" with "%d/%m/%Y". The codes
+/// are those of `format`. A time with an offset (%z) becomes UTC. A part that the pattern leaves
+/// out is 1970, January, 1 or midnight.
 public function parse(text : String, pattern : String) : DateTime or Error {
     let mut year := 1970
     let mut month := 1
@@ -382,10 +389,10 @@ package function fromJson(text : String) : DateTime or Error =
 // The calendar repeats itself after 400 years, to the day of the week.
 const CYCLE : Int = 12622780800
 
-// The clock of a place: `offsets[0]` holds before `times[0]`, and `offsets[i + 1]` from
-// `times[i]` on. Both are in seconds, as is every Unix time here.
+/// The clock of a place: `offsets[0]` holds before `times[0]`, and `offsets[i + 1]` from
+/// `times[i]` on. Both are in seconds, as is every Unix time here.
 public record Zone(name : String, times : List[Int], offsets : List[Int]) {
-    // How many seconds the clocks there are ahead of UTC at a Unix time.
+    /// How many seconds the clocks there are ahead of UTC at a Unix time.
     public function offset(seconds : Int) : Int {
         let count := this.times.length()
         if count == 0 {
@@ -409,12 +416,12 @@ public record Zone(name : String, times : List[Int], offsets : List[Int]) {
         return this.offsets[low]
     }
 
-    // What the clocks there show at a Unix time.
+    /// What the clocks there show at a Unix time.
     public function at(seconds : Int) : DateTime = fromUnix(seconds + this.offset(seconds))
 
-    // The Unix time at which the clocks there show `t`. When the clocks go back, a time comes
-    // twice and this is the first one. When they go forward, a time is left out, and this is as
-    // long after the change as `t` says: 02:30 is then 03:30.
+    /// The Unix time at which the clocks there show `t`. When the clocks go back, a time comes
+    /// twice and this is the first one. When they go forward, a time is left out, and this is as
+    /// long after the change as `t` says: 02:30 is then 03:30.
     public function toUnix(t : DateTime) : Int {
         let wall := toUnix(t)
         let before := this.offset(wall - 86400)
@@ -425,7 +432,7 @@ public record Zone(name : String, times : List[Int], offsets : List[Int]) {
         return if this.offset(wall - after) == after then wall - after else wall - before
     }
 
-    // ISO 8601 with the offset, such as "2026-07-01T10:00:00+02:00". `parse` reads it back.
+    /// ISO 8601 with the offset, such as "2026-07-01T10:00:00+02:00". `parse` reads it back.
     public function format(seconds : Int) : String {
         let offset := this.offset(seconds)
         let ahead := if offset < 0 then -offset else offset
@@ -435,8 +442,8 @@ public record Zone(name : String, times : List[Int], offsets : List[Int]) {
     }
 }
 
-// The time zone of a place, by its name in the time zone database: "Europe/Berlin",
-// "America/New_York", "Asia/Tokyo" or "UTC".
+/// The time zone of a place, by its name in the time zone database: "Europe/Berlin",
+/// "America/New_York", "Asia/Tokyo" or "UTC".
 public function zone(name : String) : Zone or Error with Effects {
     if name == "UTC" {
         return Zone(name, [], [0])
@@ -454,7 +461,7 @@ public function zone(name : String) : Zone or Error with Effects {
     }
 }
 
-// The computer's own time zone.
+/// The computer's own time zone.
 public function localZone() : Zone or Error with Effects {
     let name := rt.localZone()
     return if name == "" then Error("The system does not say in which time zone it is.")

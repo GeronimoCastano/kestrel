@@ -35,8 +35,8 @@ function byteOf(value : double) : Int =
 function pack(values : Array[Int]) : Bytes =
     match Bytes(values.toList()) { bytes => bytes, _ => "".bytes() }
 
-// An 8-bit image: `width * height * channels` bytes in row-major order, one
-// byte per channel. The channel counts are 1 (grey), 3 (RGB) and 4 (RGBA).
+/// An 8-bit image: `width * height * channels` bytes in row-major order, one
+/// byte per channel. The channel counts are 1 (grey), 3 (RGB) and 4 (RGBA).
 public class Image {
     has Text
 
@@ -54,8 +54,8 @@ public class Image {
         this.data = data
     }
 
-    // An image from a pixel buffer, checked: a positive size, one of the three
-    // channel counts, and exactly one byte per channel.
+    /// An image from a pixel buffer, checked: a positive size, one of the three
+    /// channel counts, and exactly one byte per channel.
     public static function of(width : Int, height : Int, channels : Int, data : Bytes) : Image or
         Error {
             if width <= 0 || height <= 0 {
@@ -74,20 +74,20 @@ public class Image {
             return Image(width, height, channels, data)
         }
 
-    // The image width in pixels.
+    /// The image width in pixels.
     public function width() : Int = this.w
 
-    // The image height in pixels.
+    /// The image height in pixels.
     public function height() : Int = this.h
 
-    // One, three or four: grey, RGB or RGBA.
+    /// One, three or four: grey, RGB or RGBA.
     public function channels() : Int = this.count
 
-    // The pixel buffer itself, row-major and without a header.
+    /// The pixel buffer itself, row-major and without a header.
     public function bytes() : Bytes = this.data
 
-    // The channel values at a pixel. An index outside the image stops the
-    // program with the call's location, as an Array index does.
+    /// The channel values at a pixel. An index outside the image stops the
+    /// program with the call's location, as an Array index does.
     public function pixel(x : Int, y : Int) : List[Int] {
         let base := (y * this.w + x) * this.count
         let values : Array[Int] = Array.empty()
@@ -97,8 +97,8 @@ public class Image {
         return values.toList()
     }
 
-    // The pixels as an H x W x C tensor with values from 0.0 to 1.0. Grey has
-    // one channel, so its shape ends in 1.
+    /// The pixels as an H x W x C tensor with values from 0.0 to 1.0. Grey has
+    /// one channel, so its shape ends in 1.
     public function toTensor() : DynTensor[double] {
         let values : Array[double] = Array.empty()
         for (i in range(this.data.length())) {
@@ -107,8 +107,8 @@ public class Image {
         return Tensor(values.toList(), shape = (this.h, this.w, this.count))
     }
 
-    // The image a tensor describes, with the inverse scaling of `toTensor`. A
-    // value outside 0.0 to 1.0 is an error rather than a clipped byte.
+    /// The image a tensor describes, with the inverse scaling of `toTensor`. A
+    /// value outside 0.0 to 1.0 is an error rather than a clipped byte.
     public static function fromTensor(t : DynTensor[double]) : Image or Error {
         if t.rank() != 3 {
             return Error(f"std.image: an image tensor needs rank 3, found {t.rank()}")
@@ -135,8 +135,8 @@ public class Image {
         return Image(width, height, channels, pack(pixels))
     }
 
-    // The luminance of each pixel, as a one-channel image. The weights are
-    // Rec. 601: 0.299 red, 0.587 green, 0.114 blue. An alpha channel is dropped.
+    /// The luminance of each pixel, as a one-channel image. The weights are
+    /// Rec. 601: 0.299 red, 0.587 green, 0.114 blue. An alpha channel is dropped.
     public function grayscale() : Image {
         if this.count == 1 {
             return Image(this.w, this.h, 1, this.data)
@@ -144,9 +144,9 @@ public class Image {
         return Image(this.w, this.h, 1, rt.grey(this.data, this.count))
     }
 
-    // Linear resampling. An enlargement blends the neighbors of each new pixel, and
-    // a shrink averages every pixel that the new one stands for, so thin lines stay
-    // smooth. The color under a transparent pixel does not bleed into its neighbors.
+    /// Linear resampling. An enlargement blends the neighbors of each new pixel, and
+    /// a shrink averages every pixel that the new one stands for, so thin lines stay
+    /// smooth. The color under a transparent pixel does not bleed into its neighbors.
     public function resize(width : Int, height : Int) : Image or Error {
         if width <= 0 || height <= 0 {
             return Error(f"std.image: resize({width}, {height}) needs a positive size")
@@ -155,8 +155,8 @@ public class Image {
         return Image(width, height, this.count, pixels)
     }
 
-    // The rectangle with its top-left corner at `x`, `y`. A rectangle that
-    // leaves the image is an error naming the request and the image size.
+    /// The rectangle with its top-left corner at `x`, `y`. A rectangle that
+    /// leaves the image is an error naming the request and the image size.
     public function crop(x : Int, y : Int, width : Int, height : Int) : Image or Error {
         if width <= 0 || height <= 0 {
             return Error(f"std.image: crop({x}, {y}, {width}, {height}) needs a positive size")
@@ -170,28 +170,29 @@ public class Image {
         return Image(width, height, this.count, pixels)
     }
 
-    // The image with its columns reversed.
+    /// The image with its columns reversed.
     public function flipHorizontal() : Image =
         Image(this.w, this.h, this.count, rt.flip(this.data, this.w, this.count, false))
 
-    // The image with its rows reversed.
+    /// The image with its rows reversed.
     public function flipVertical() : Image =
         Image(this.w, this.h, this.count, rt.flip(this.data, this.w, this.count, true))
 
+    /// The size and the kind of the image, such as `Image(640 x 480, RGB)`.
     public function text() : String = f"Image({this.w} x {this.h}, {channelName(this.count)})"
 }
 
-// The bytes of a PNG file, which keeps every pixel as it is.
+/// The bytes of a PNG file, which keeps every pixel as it is.
 public function encodePng(image : Image) : Bytes or Error =
     rt.encode(image.bytes(), image.width(), image.height(), image.channels(), 0, 0)
 
-// The bytes of a JPEG file, the small format for photos. A quality of 1 is the smallest file and
-// 100 the best picture. Transparent parts turn white.
+/// The bytes of a JPEG file, the small format for photos. A quality of 1 is the smallest file and
+/// 100 the best picture. Transparent parts turn white.
 public function encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error =
     encodeAs(image, 1, quality)
 
-// The bytes of a WebP file, a third smaller than a JPEG that looks the same. It keeps transparent
-// parts. A quality of 1 is the smallest file and 100 the best picture.
+/// The bytes of a WebP file, a third smaller than a JPEG that looks the same. It keeps transparent
+/// parts. A quality of 1 is the smallest file and 100 the best picture.
 public function encodeWebp(image : Image, quality : Int = 80) : Bytes or Error =
     encodeAs(image, 2, quality)
 
@@ -209,19 +210,19 @@ function encodeAs(image : Image, format : Int, quality : Int) : Bytes or Error {
     )
 }
 
-// The image that the bytes of a PNG, JPEG or WebP file describe. The bytes say which
-// format they hold. A photo comes out upright when the camera noted how it was held.
-// A damaged file is an error that says what is wrong, never a partial image.
+/// The image that the bytes of a PNG, JPEG or WebP file describe. The bytes say which
+/// format they hold. A photo comes out upright when the camera noted how it was held.
+/// A damaged file is an error that says what is wrong, never a partial image.
 public function parse(bytes : Bytes) : Image or Error {
     let (width, height, channels, pixels) := rt.decode(bytes)?
     return Image(width, height, channels, pixels)
 }
 
-// The image a PNG, JPEG or WebP file holds. A missing or unreadable file is
-// RuntimeError.Io; a file that is no such image is RuntimeError.Parse.
+/// The image a PNG, JPEG or WebP file holds. A missing or unreadable file is
+/// RuntimeError.Io; a file that is no such image is RuntimeError.Parse.
 public function read(path : String) : Image or Error with Effects = parse(fs.readBytes(path)?)
 
-// The image that the bytes of a PNG file describe, and an error for any other format.
+/// The image that the bytes of a PNG file describe, and an error for any other format.
 public function parsePng(bytes : Bytes) : Image or Error {
     let signature := [137, 80, 78, 71, 13, 10, 26, 10]
     if bytes.length() < 8 || [bytes.at(i) for i in 0..8] != signature {
@@ -230,16 +231,16 @@ public function parsePng(bytes : Bytes) : Image or Error {
     return parse(bytes)
 }
 
-// The image a PNG file holds, and an error for any other format.
+/// The image a PNG file holds, and an error for any other format.
 public function readPng(path : String) : Image or Error with Effects = parsePng(fs.readBytes(path)?)
 
-// Writes the image as a PNG file, replacing any file already there.
+/// Writes the image as a PNG file, replacing any file already there.
 public function writePng(image : Image, path : String) : void or Error with Effects {
     let png := encodePng(image)?
     fs.writeBytes(path, png)?
 }
 
-// Writes the image as a JPEG file, replacing any file already there.
+/// Writes the image as a JPEG file, replacing any file already there.
 public function writeJpeg(
     image : Image,
     path : String,
@@ -249,7 +250,7 @@ public function writeJpeg(
     fs.writeBytes(path, jpeg)?
 }
 
-// Writes the image as a WebP file, replacing any file already there.
+/// Writes the image as a WebP file, replacing any file already there.
 public function writeWebp(
     image : Image,
     path : String,

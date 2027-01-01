@@ -20,8 +20,8 @@
 
 import std.kesdas.{Column, DataFrame, Series}
 
-// What can go wrong: the query does not parse, names a column the frame lacks, asks
-// for a form this engine does not carry, or fails while the frame runs it.
+/// What can go wrong: the query does not parse, names a column the frame lacks, asks
+/// for a form this engine does not carry, or fails while the frame runs it.
 public enum SqlError extends Error {
     Parse(String)
     UnknownColumn(String)
@@ -263,6 +263,7 @@ private class Lexer {
         this.at = 0
     }
 
+    /// Splits the whole query into tokens.
     public mut function scan() : Array[Token] or Error {
         let n := this.text.length()
         let mut tokens : Array[Token] = Array.empty()
@@ -289,7 +290,7 @@ private class Lexer {
         return tokens
     }
 
-    // A single-quoted string, with `''` for a quote inside it.
+    /// A single-quoted string, with `''` for a quote inside it.
     public mut function readString() : Token or Error {
         let start := this.at
         let n := this.text.length()
@@ -313,7 +314,7 @@ private class Lexer {
         return SqlError.Parse(positionText(start) + ": the string literal is not closed")
     }
 
-    // A double-quoted identifier, with `""` for a quote inside it.
+    /// A double-quoted identifier, with `""` for a quote inside it.
     public mut function readQuoted() : Token or Error {
         let start := this.at
         let n := this.text.length()
@@ -337,7 +338,7 @@ private class Lexer {
         return SqlError.Parse(positionText(start) + ": the quoted identifier is not closed")
     }
 
-    // Digits, and a decimal point only when a digit follows it.
+    /// Digits, and a decimal point only when a digit follows it.
     public mut function readNumber() : Token {
         let start := this.at
         let n := this.text.length()
@@ -363,6 +364,7 @@ private class Lexer {
         return Token(TOK_NUMBER, this.text.slice(start, at), start, whole, real, fraction)
     }
 
+    /// Reads a keyword or a name.
     public mut function readWord() : Token {
         let start := this.at
         let n := this.text.length()
@@ -374,7 +376,7 @@ private class Lexer {
         return Token(TOK_WORD, this.text.slice(start, at), start, 0, 0.0, false)
     }
 
-    // Operators, brackets and the comma. `!` and `=` alone are mistakes worth naming.
+    /// Operators, brackets and the comma. `!` and `=` alone are mistakes worth naming.
     public mut function readPunct() : Token or Error {
         let start := this.at
         let n := this.text.length()
@@ -520,8 +522,10 @@ private class Query {
         this.limit = limit
     }
 
+    /// Whether the query asks for a total such as COUNT or SUM.
     public function hasAggregates() : Bool = this.items.any(item => item.kind == ITEM_AGG)
 
+    /// The names of the columns in the result.
     public function outputNames() : List[String] = [item.output for item in this.items]
 }
 
@@ -538,9 +542,10 @@ private class Parser {
         this.at = 0
     }
 
+    /// The next token, which stays where it is.
     public function peek() : Token = this.tokens[this.at]
 
-    // nextIsPunct looks one token ahead, which tells `COUNT(` from a column named count.
+    /// nextIsPunct looks one token ahead, which tells `COUNT(` from a column named count.
     public function nextIsPunct(text : String) : Bool {
         if this.at + 1 >= this.tokens.length() {
             return false
@@ -549,16 +554,19 @@ private class Parser {
         following.kind == TOK_PUNCT && following.text == text
     }
 
+    /// Whether the next token is this keyword.
     public function atWord(word : String) : Bool {
         let token := this.peek()
         token.kind == TOK_WORD && token.text.toUpper() == word
     }
 
+    /// Whether the next token is this sign.
     public function atPunct(text : String) : Bool {
         let token := this.peek()
         token.kind == TOK_PUNCT && token.text == text
     }
 
+    /// Goes past a keyword. Anything else is an Error.
     public mut function expectKeyword(word : String, context : String) : void or Error {
         if this.atWord(word) {
             this.at += 1
@@ -571,6 +579,7 @@ private class Parser {
         )
     }
 
+    /// Goes past a sign. Anything else is an Error.
     public mut function expectPunct(text : String) : void or Error {
         if this.atPunct(text) {
             this.at += 1
@@ -582,7 +591,7 @@ private class Parser {
         )
     }
 
-    // A bare word that is not a keyword, or a double-quoted name.
+    /// A bare word that is not a keyword, or a double-quoted name.
     public mut function parseName(what : String) : Name or Error {
         let token := this.peek()
         if token.kind == TOK_QUOTED {
@@ -607,7 +616,7 @@ private class Parser {
         )
     }
 
-    // The name after AS, or "" when the item has none.
+    /// The name after AS, or "" when the item has none.
     public mut function readAlias() : String or Error {
         if !this.atWord("AS") {
             return ""
@@ -617,6 +626,7 @@ private class Parser {
         return named.text
     }
 
+    /// Reads a whole query.
     public mut function parseQuery() : Query or Error {
         let first := this.peek()
         if first.kind == TOK_EOF {
@@ -701,7 +711,7 @@ private class Parser {
         return Query(items, condition, keys, orders, limit)
     }
 
-    // Anything left over is either a refused clause or a mistake.
+    /// Anything left over is either a refused clause or a mistake.
     public mut function finishQuery() : void or Error {
         let token := this.peek()
         if token.kind == TOK_EOF {
@@ -735,6 +745,7 @@ private class Parser {
         )
     }
 
+    /// Reads the list after SELECT.
     public mut function parseItems() : List[SelectItem] or Error {
         let first := this.parseItem()?
         let mut items : List[SelectItem] = [first]
@@ -746,6 +757,7 @@ private class Parser {
         return items
     }
 
+    /// Reads one entry of the list after SELECT.
     public mut function parseItem() : SelectItem or Error {
         let token := this.peek()
         if token.kind == TOK_PUNCT && token.text == "*" {
@@ -788,6 +800,7 @@ private class Parser {
         )
     }
 
+    /// Reads a total such as `COUNT(*)` with its name.
     public mut function parseAggregate() : SelectItem or Error {
         let at := this.peek().at
         let stat := aggregateCode(this.peek().text.toUpper())
@@ -818,6 +831,7 @@ private class Parser {
         return SelectItem(ITEM_AGG, column.text, stat, named, at)
     }
 
+    /// Reads the columns after GROUP BY.
     public mut function parseGroupKeys() : List[String] or Error {
         let first := this.parseName("a column name after GROUP BY")?
         let mut keys : List[String] = [first.text]
@@ -829,6 +843,7 @@ private class Parser {
         return keys
     }
 
+    /// Reads the list after ORDER BY.
     public mut function parseOrders() : List[SortKey] or Error {
         let first := this.parseOrder()?
         let mut orders : List[SortKey] = [first]
@@ -840,6 +855,7 @@ private class Parser {
         return orders
     }
 
+    /// Reads one entry after ORDER BY.
     public mut function parseOrder() : SortKey or Error {
         let token := this.peek()
         let at := token.at
@@ -869,6 +885,7 @@ private class Parser {
         return SortKey(name, ordinal, ascending, at)
     }
 
+    /// Reads conditions joined by OR.
     public mut function parseOr() : Pred or Error {
         let mut left := this.parseAnd()?
         while this.atWord("OR") {
@@ -879,6 +896,7 @@ private class Parser {
         return left
     }
 
+    /// Reads conditions joined by AND.
     public mut function parseAnd() : Pred or Error {
         let mut left := this.parseUnary()?
         while this.atWord("AND") {
@@ -889,7 +907,7 @@ private class Parser {
         return left
     }
 
-    // A condition, or a parenthesized group of conditions.
+    /// A condition, or a parenthesized group of conditions.
     public mut function parseUnary() : Pred or Error {
         let token := this.peek()
         if token.kind == TOK_PUNCT && token.text == "(" {
@@ -915,6 +933,7 @@ private class Parser {
         return this.parseComparison()
     }
 
+    /// Reads one comparison.
     public mut function parseComparison() : Pred or Error {
         let left := this.parseOperand()?
         let token := this.peek()
@@ -959,6 +978,7 @@ private class Parser {
         return Compare(left, op, right)
     }
 
+    /// Reads a column or a value of a comparison.
     public mut function parseOperand() : Operand or Error {
         let token := this.peek()
         if token.kind == TOK_NUMBER {
@@ -1368,8 +1388,8 @@ function aggregateFrame(table : DataFrame, query : Query) : DataFrame or Error {
     return finishFrame(out, query)
 }
 
-// run answers one SQL query over `frame`. The table in FROM is a placeholder: the
-// query reads the frame it is given, whatever the query calls it.
+/// run answers one SQL query over `frame`. The table in FROM is a placeholder: the
+/// query reads the frame it is given, whatever the query calls it.
 public function run(frame : DataFrame, text : String) : DataFrame or Error {
     if frame.names.isEmpty() {
         return SqlError.Execution("the frame has no columns, so there is nothing to query")

@@ -643,6 +643,7 @@ private class CartLayout {
         this.importance = Array(featureCount, 0.0)
     }
 
+    /// Adds an empty node and gives its index.
     public mut function reserve() : Int {
         let index := this.feature.length()
         this.feature.append(-1)
@@ -654,6 +655,7 @@ private class CartLayout {
         return index
     }
 
+    /// Makes a node ask whether a feature is above a threshold, and says where each answer leads.
     public mut function setSplit(
         index : Int,
         feature : Int,
@@ -667,11 +669,13 @@ private class CartLayout {
         this.right[index] = right
     }
 
+    /// Makes a node give this answer.
     public mut function setLeaf(index : Int, value : double, probability : double) : void {
         this.value[index] = value
         this.probability[index] = probability
     }
 
+    /// Adds to the importance of a feature.
     public mut function addImportance(feature : Int, amount : double) : void {
         this.importance[feature] = this.importance[feature] + amount
     }
@@ -686,6 +690,7 @@ private class CartTree {
         this.layout = layout
     }
 
+    /// The answer of the tree for each row.
     public function predict(X : DynTensor[double]) : DynTensor[double] {
         let dimensions := X.shape()
         let rows := dimensions[0]
@@ -710,6 +715,7 @@ private class CartTree {
         return Tensor.fromArray(predictions)
     }
 
+    /// The probability of the positive class for each row.
     public function predictProba(X : DynTensor[double]) : DynTensor[double] {
         let dimensions := X.shape()
         let rows := dimensions[0]
@@ -734,10 +740,12 @@ private class CartTree {
         return Tensor.fromArray(probabilities)
     }
 
+    /// The importance of each feature, scaled to sum to one.
     public function importance() : DynTensor[double] {
         return normalizedImportance(this.layout.importance)
     }
 
+    /// Whether the tree has no nodes.
     public function isEmpty() : Bool = this.layout.feature.length() == 0
 }
 
@@ -1083,6 +1091,7 @@ function growRegressor(
     return node
 }
 
+/// A decision tree that has learned from data. `DecisionTreeClassifier.fit` makes one.
 public class FittedDecisionTreeClassifier {
     private var tree : CartTree
 
@@ -1090,17 +1099,23 @@ public class FittedDecisionTreeClassifier {
         this.tree = tree
     }
 
+    /// The class of each row.
     public function predict(X : DynTensor[double]) : DynTensor[double] = this.tree.predict(X)
 
+    /// The probability of the positive class for each row.
     public function predictProba(X : DynTensor[double]) : DynTensor[double] =
         this.tree.predictProba(X)
 
+    /// How much each feature lowers the impurity, scaled to sum to one.
     public function importance() : DynTensor[double] = this.tree.importance()
 }
 
+/// Learns a decision tree that gives each row a class.
 public class DecisionTreeClassifier {
     new() {}
 
+    /// Trains a tree that is at most `maxDepth` levels deep. A node with fewer than `minSamples` rows is
+    /// not split.
     public static function fit(
         X : DynTensor[double],
         y : DynTensor[double],
@@ -1137,6 +1152,7 @@ public class DecisionTreeClassifier {
     }
 }
 
+/// A random forest that has learned from data. `RandomForestClassifier.fit` makes one.
 public class FittedRandomForestClassifier {
     private var estimators : List[FittedDecisionTreeClassifier]
     private var labels : Array[double]
@@ -1152,6 +1168,7 @@ public class FittedRandomForestClassifier {
         this.featureCount = featureCount
     }
 
+    /// The class that most trees choose for each row.
     public function predict(X : DynTensor[double]) : DynTensor[double] {
         let dimensions := X.shape()
         let rows := dimensions[0]
@@ -1183,6 +1200,7 @@ public class FittedRandomForestClassifier {
         return Tensor.fromArray(predictions)
     }
 
+    /// The mean probability of the positive class over the trees, for each row.
     public function predictProba(X : DynTensor[double]) : DynTensor[double] {
         let rows := X.shape()[0]
         let mut total := Tensor.filled((rows,), 0.0)
@@ -1196,6 +1214,7 @@ public class FittedRandomForestClassifier {
         return total * (1.0 / count.toDouble())
     }
 
+    /// The fraction of rows for which the forest gives the class in `y`.
     public function accuracy(X : DynTensor[double], y : DynTensor[double]) : double {
         let predicted := this.predict(X)
         let count := y.count()
@@ -1211,6 +1230,7 @@ public class FittedRandomForestClassifier {
         return correct.toDouble() / count.toDouble()
     }
 
+    /// How much each feature lowers the impurity, as the mean over the trees, scaled to sum to one.
     public function importance() : DynTensor[double] {
         let mut totals := Array(this.featureCount, 0.0)
         let count := this.estimators.length()
@@ -1227,9 +1247,12 @@ public class FittedRandomForestClassifier {
     }
 }
 
+/// Learns many decision trees on random parts of the data. They vote on the class of a row.
 public class RandomForestClassifier {
     new() {}
 
+    /// Trains `trees` trees, each on rows drawn at random. `features` is how many features each
+    /// split may look at, and 0 lets the forest choose.
     public static function fit(
         X : DynTensor[double],
         y : DynTensor[double],
@@ -1274,6 +1297,7 @@ public class RandomForestClassifier {
     }
 }
 
+/// A random forest that has learned from data. `RandomForestRegressor.fit` makes one.
 public class FittedRandomForestRegressor {
     private var estimators : List[CartTree]
     private var featureCount : Int
@@ -1283,6 +1307,7 @@ public class FittedRandomForestRegressor {
         this.featureCount = featureCount
     }
 
+    /// The mean prediction of the trees for each row.
     public function predict(X : DynTensor[double]) : DynTensor[double] {
         let rows := X.shape()[0]
         let mut total := Tensor.filled((rows,), 0.0)
@@ -1296,6 +1321,7 @@ public class FittedRandomForestRegressor {
         return total * (1.0 / count.toDouble())
     }
 
+    /// The coefficient of determination on these rows. 1.0 is a perfect fit.
     public function r2Score(X : DynTensor[double], y : DynTensor[double]) : double {
         let predicted := this.predict(X)
         let residual := y - predicted
@@ -1307,6 +1333,7 @@ public class FittedRandomForestRegressor {
         return 1.0 - (residual * residual).sum() / total
     }
 
+    /// How much each feature lowers the impurity, as the mean over the trees, scaled to sum to one.
     public function importance() : DynTensor[double] {
         let mut totals := Array(this.featureCount, 0.0)
         let count := this.estimators.length()
@@ -1323,9 +1350,12 @@ public class FittedRandomForestRegressor {
     }
 }
 
+/// Learns many decision trees on random parts of the data. Their mean is the prediction for a row.
 public class RandomForestRegressor {
     new() {}
 
+    /// Trains `trees` trees, each on rows drawn at random. `features` is how many features each
+    /// split may look at, and 0 lets the forest choose.
     public static function fit(
         X : DynTensor[double],
         y : DynTensor[double],
@@ -1371,8 +1401,8 @@ public class RandomForestRegressor {
 // Calibration and conformal prediction
 // ---------------------------------------------------------------------------
 
-// A reliability curve: predicted probability against observed frequency, one
-// pair per bin of the unit interval.
+/// A reliability curve: predicted probability against observed frequency, one
+/// pair per bin of the unit interval.
 public class CalibrationCurve {
     private var binFractions : DynTensor[double]
     private var binMeans : DynTensor[double]
@@ -1388,14 +1418,17 @@ public class CalibrationCurve {
         this.binCounts = binCounts
     }
 
+    /// The observed fraction of positive rows in each bin.
     public function fractions() : DynTensor[double] = this.binFractions
 
+    /// The mean predicted probability in each bin.
     public function means() : DynTensor[double] = this.binMeans
 
+    /// How many rows each bin has.
     public function counts() : DynTensor[double] = this.binCounts
 
-    // The weighted gap between the observed frequency and the mean predicted
-    // probability, with the bin size as the weight.
+    /// The weighted gap between the observed frequency and the mean predicted
+    /// probability, with the bin size as the weight.
     public function expectedCalibrationError() : double {
         let total := this.binCounts.sum()
         if total == 0.0 {
@@ -1414,8 +1447,8 @@ public class CalibrationCurve {
     }
 }
 
-// Bins the unit interval evenly. Probabilities outside [0, 1] are clamped into
-// the first and last bin, and a bin with no rows reports zeros.
+/// Bins the unit interval evenly. Probabilities outside [0, 1] are clamped into
+/// the first and last bin, and a bin with no rows reports zeros.
 public function calibrationCurve(
     probabilities : DynTensor[double],
     labels : DynTensor[double],
@@ -1459,10 +1492,10 @@ public function calibrationCurve(
     )
 }
 
-// The conformal quantile of nonconformity scores. Residuals are used as
-// absolute values. The finite-sample correction asks for the
-// ceil((n + 1) * (1 - alpha))-th smallest score, and reports infinity when the
-// sample is too small to promise that coverage.
+/// The conformal quantile of nonconformity scores. Residuals are used as
+/// absolute values. The finite-sample correction asks for the
+/// ceil((n + 1) * (1 - alpha))-th smallest score, and reports infinity when the
+/// sample is too small to promise that coverage.
 public function conformalQuantile(residuals : DynTensor[double], alpha : double) : double {
     let values := residuals.map(value => value.abs()).toList().sorted()
     let count := values.length()
@@ -1483,10 +1516,12 @@ public function conformalQuantile(residuals : DynTensor[double], alpha : double)
     return values.at(rank - 1)
 }
 
+/// The two ends of the interval around one prediction.
 public function conformalInterval(prediction : double, halfWidth : double) : (double, double) {
     return (prediction - halfWidth, prediction + halfWidth)
 }
 
+/// The fraction of actual values that lie inside their intervals.
 public function conformalCoverage(
     lower : DynTensor[double],
     upper : DynTensor[double],
@@ -1505,16 +1540,16 @@ public function conformalCoverage(
     return covered.toDouble() / count.toDouble()
 }
 
-// The nonconformity score of one label: one minus its probability.
+/// The nonconformity score of one label: one minus its probability.
 public function conformalScore(probability : double) : double = 1.0 - probability
 
-// The threshold a target coverage needs, from the scores of the calibration
-// rows.
+/// The threshold a target coverage needs, from the scores of the calibration
+/// rows.
 public function conformalThreshold(scores : List[double], alpha : double) : double {
     return conformalQuantile(Tensor.fromArray(scores.toArray()), alpha)
 }
 
-// The labels whose nonconformity score is at most the threshold.
+/// The labels whose nonconformity score is at most the threshold.
 public function conformalSet(probabilities : List[double], threshold : double) : List[Int] {
     let mut selected : List[Int] = []
     for (let index : Int in range(probabilities.length())) {
@@ -1525,8 +1560,8 @@ public function conformalSet(probabilities : List[double], threshold : double) :
     return selected
 }
 
-// A point predictor with a fixed interval width, so one call gives the whole
-// interval for a batch of rows.
+/// A point predictor with a fixed interval width, so one call gives the whole
+/// interval for a batch of rows.
 public class ConformalRegressor {
     private final predictor : (DynTensor[double]) -> DynTensor[double]
     private final width : double
@@ -1536,19 +1571,22 @@ public class ConformalRegressor {
         this.width = halfWidth
     }
 
+    /// The distance from a prediction to either end of its interval.
     public function halfWidth() : double = this.width
 
+    /// The prediction for each row.
     public function predict(X : DynTensor[double]) : DynTensor[double] = this.predictor(X)
 
+    /// The lower and the upper end of the interval for each row.
     public function interval(X : DynTensor[double]) : (DynTensor[double], DynTensor[double]) {
         let predictions := this.predictor(X)
         return (predictions - this.width, predictions + this.width)
     }
 }
 
-// Wraps a point predictor and measures its interval on held-out rows. The
-// predictor is a function value, so the call has to move a lambda:
-// `conformalRegressor(move (T) => model.predict(T), x, y)`.
+/// Wraps a point predictor and measures its interval on held-out rows. The
+/// predictor is a function value, so the call has to move a lambda:
+/// `conformalRegressor(move (T) => model.predict(T), x, y)`.
 public function conformalRegressor(
     move predictor : (DynTensor[double]) -> DynTensor[double],
     calibrationX : DynTensor[double],
@@ -1564,7 +1602,7 @@ public function conformalRegressor(
 // Bayesian inference
 // ---------------------------------------------------------------------------
 
-// The kept states of one chain, one row per step and one column per parameter.
+/// The kept states of one chain, one row per step and one column per parameter.
 public class Chains {
     private var samples : DynTensor[double]
     private var accepted : Int
@@ -1576,6 +1614,7 @@ public class Chains {
         this.proposed = proposed
     }
 
+    /// How many steps the chain kept.
     public function length() : Int {
         if this.samples.shape().length() < 2 {
             return 0
@@ -1583,6 +1622,7 @@ public class Chains {
         return this.samples.shape()[0]
     }
 
+    /// How many parameters each step has.
     public function dimension() : Int {
         if this.samples.shape().length() < 2 {
             return 0
@@ -1590,6 +1630,7 @@ public class Chains {
         return this.samples.shape()[1]
     }
 
+    /// The values of one parameter, step by step.
     public function trace(parameter : Int) : List[double] {
         let count := this.length()
         if count == 0 || parameter < 0 || parameter >= this.dimension() {
@@ -1598,6 +1639,7 @@ public class Chains {
         return this.samples[0:count, parameter].toList()
     }
 
+    /// The mean of each parameter.
     public function mean() : List[double] {
         if this.length() == 0 {
             return []
@@ -1605,7 +1647,7 @@ public class Chains {
         return stats.mean(this.samples, axis = 0).toList()
     }
 
-    // The sample standard deviation, dividing by one less than the count.
+    /// The sample standard deviation, dividing by one less than the count.
     public function sd() : List[double] {
         let count := this.length()
         if count == 0 {
@@ -1626,6 +1668,7 @@ public class Chains {
         return deviations.toList()
     }
 
+    /// A quantile of one parameter, with `q` from 0 to 1.
     public function quantile(parameter : Int, q : double) : double {
         let values := this.trace(parameter).sorted()
         let count := values.length()
@@ -1646,6 +1689,7 @@ public class Chains {
         return lower + (upper - lower) * (scaled - index.toDouble())
     }
 
+    /// The fraction of proposals that were accepted.
     public function acceptance() : double {
         if this.proposed == 0 {
             return 0.0
@@ -1653,6 +1697,7 @@ public class Chains {
         return this.accepted.toDouble() / this.proposed.toDouble()
     }
 
+    /// One line for each parameter, then one for the acceptance.
     public function summary() : List[String] {
         let mut lines : List[String] = []
         if this.length() > 0 {
@@ -1674,10 +1719,10 @@ public class Chains {
     }
 }
 
-// Metropolis-Hastings with symmetric Gaussian proposals. The target is an
-// unnormalised log density, so it may be shifted by any constant. A proposal
-// that lands where the target is not finite is rejected, and so is the starting
-// point; the chain keeps the last finite state.
+/// Metropolis-Hastings with symmetric Gaussian proposals. The target is an
+/// unnormalised log density, so it may be shifted by any constant. A proposal
+/// that lands where the target is not finite is rejected, and so is the starting
+/// point; the chain keeps the last finite state.
 public function metropolis(
     target : (List[double]) -> double,
     start : List[double],

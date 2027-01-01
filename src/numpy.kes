@@ -314,9 +314,11 @@ public function save(path : String, value : NumpyArray) : void or Error with Eff
     fs.appendBytes(path, data)?
 }
 
+/// Writes the values to a `.npy` file, which NumPy reads with `np.load`.
 public function save(path : String, value : DynTensor[double]) : void or Error with Effects =
     save(path, array(value))?
 
+/// Writes the values to a `.npy` file, which NumPy reads with `np.load`.
 public function save(path : String, value : Variable) : void or Error with Effects =
     save(path, array(value))?
 

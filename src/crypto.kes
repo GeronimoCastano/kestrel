@@ -47,9 +47,9 @@ function base64(data : Bytes) : String = base64Encode(data).replace("=", "")
 
 // PASSWORDS
 
-// What to store instead of a password. Each call gives another text for the same password,
-// because it holds random salt. It takes some hundredths of a second on purpose, so that
-// guessing is slow.
+/// What to store instead of a password. Each call gives another text for the same password,
+/// because it holds random salt. It takes some hundredths of a second on purpose, so that
+/// guessing is slow.
 public function hashPassword(password : String) : String or Error with Effects {
     let salt := secureBytes(16)
     let hash := rt.argon(password.bytes(), salt, MEMORY, PASSES, 1, 32)?
@@ -63,8 +63,8 @@ function setting(text : String, name : String) : Int or Error =
 function unpadded(text : String) : Bytes or Error =
     base64DecodeBytes(text.replace("+", "-").replace("/", "_"), urlSafe = true)
 
-// Whether the password is the one that `stored` was made from. An Error means that `stored` is
-// not a hash that Argon2id made, whatever the password.
+/// Whether the password is the one that `stored` was made from. An Error means that `stored` is
+/// not a hash that Argon2id made, whatever the password.
 public function checkPassword(password : String, stored : String) : Bool or Error {
     match matches(password, stored) {
         Error(e) => {
@@ -109,7 +109,7 @@ function matches(password : String, stored : String) : Bool or Error {
 
 // ENCRYPTION
 
-// A new random key for `encrypt`, as text. Keep it where you keep passwords, never in the source.
+/// A new random key for `encrypt`, as text. Keep it where you keep passwords, never in the source.
 public function newKey() : String with Effects = base64Encode(secureBytes(32), urlSafe = true)
 
 function keyBytes(key : String) : Bytes or Error = match base64DecodeBytes(key, urlSafe = true) {
@@ -119,9 +119,9 @@ function keyBytes(key : String) : Bytes or Error = match base64DecodeBytes(key, 
         else Error("std.crypto: the key is not one that newKey made"),
 }
 
-// The data in a form that only the key opens. Nobody can read it or change it unnoticed; its
-// length stays visible. `context` says what the data is for, such as the user's id. The same
-// text has to be given to `decrypt`, so data that was moved to another place does not open.
+/// The data in a form that only the key opens. Nobody can read it or change it unnoticed; its
+/// length stays visible. `context` says what the data is for, such as the user's id. The same
+/// text has to be given to `decrypt`, so data that was moved to another place does not open.
 public function encrypt(
     data : Bytes,
     key : String,
@@ -132,7 +132,7 @@ public function encrypt(
     return Bytes([BOX])?.concat(nonce).concat(rt.lock(opened, nonce, context.bytes(), data))
 }
 
-// The same for text. The result is text too, in the alphabet of URLs.
+/// The same for text. The result is text too, in the alphabet of URLs.
 public function encrypt(
     text : String,
     key : String,
@@ -140,6 +140,8 @@ public function encrypt(
 ) : String or Error with Effects =
     base64Encode(encrypt(text.bytes(), key, context)?, urlSafe = true)
 
+/// Opens what `encrypt` made with the same key and context. Data that was changed, or another key,
+/// is an Error.
 public function decrypt(data : Bytes, key : String, context : String = "") : Bytes or Error {
     let opened := keyBytes(key)?
     if data.length() < 1 + NONCE + 16 || data.at(0) != BOX {
@@ -154,6 +156,8 @@ public function decrypt(data : Bytes, key : String, context : String = "") : Byt
     return text
 }
 
+/// Opens what `encrypt` made with the same key and context. Data that was changed, or another key,
+/// is an Error.
 public function decrypt(text : String, key : String, context : String = "") : String or Error =
     match base64DecodeBytes(text, urlSafe = true) {
         Error(_) => Error("std.crypto: this is not something that encrypt made"),
@@ -260,10 +264,10 @@ function rsaBlob(name : String, e : Bytes, n : Bytes, p : Bytes, q : Bytes) : By
     return blob
 }
 
-// One key of a set. `key` and `blob` hold it in the formats that the systems read.
+/// One key of a set. `key` and `blob` hold it in the formats that the systems read.
 public record PublicKey(id : String, rsa : Bool, key : Bytes, blob : Bytes)
 
-// The public keys of a company that signs tokens.
+/// The public keys of a company that signs tokens.
 public record KeySet(keys : List[PublicKey])
 
 record KeyText(
@@ -280,8 +284,8 @@ record KeyText(
 
 record KeySetText(keys : List[KeyText])
 
-// Reads a JSON Web Key Set, the page that a sign-in service publishes at its `jwks_uri`. Keys of
-// a kind that `checkToken` does not use are left out.
+/// Reads a JSON Web Key Set, the page that a sign-in service publishes at its `jwks_uri`. Keys of
+/// a kind that `checkToken` does not use are left out.
 public function keySet(text : String) : KeySet or Error {
     let read : KeySetText or Error := json.decode(text, ignoreUnknown = true)
     let set := match read {
@@ -328,7 +332,7 @@ public function keySet(text : String) : KeySet or Error {
     return KeySet(keys.toList())
 }
 
-// A private key that signs tokens.
+/// A private key that signs tokens.
 public class SigningKey {
     package final id : String
     final rsa : Bool
@@ -351,9 +355,9 @@ public class SigningKey {
         rt.sign(this.rsa, this.whole, this.key, this.blob, message)
 }
 
-// Reads the private key in a PEM file, `-----BEGIN PRIVATE KEY-----` and what follows. An RSA key
-// signs with RS256 and a P-256 key with ES256. `id` is the key's name, when the receiver asks
-// for one.
+/// Reads the private key in a PEM file, `-----BEGIN PRIVATE KEY-----` and what follows. An RSA key
+/// signs with RS256 and a P-256 key with ES256. `id` is the key's name, when the receiver asks
+/// for one.
 public function signingKey(pem : String, id : String = "") : SigningKey or Error {
     let (whole, kind) := pemKey(pem)?
     let outer := derItems(item(derItems(whole)?, 0, 48)?)?
@@ -476,7 +480,7 @@ function claimText[T : json.Codable](claims : T) : String or Error {
     return "{" + kept.toList().join(",") + "}"
 }
 
-// A JSON Web Token that holds the claims, signed with a private key.
+/// A JSON Web Token that holds the claims, signed with a private key.
 public function signToken[T : json.Codable](
     claims : T,
     key : SigningKey,
@@ -496,7 +500,7 @@ function hs256(secret : String, body : String) : Bytes or Error {
     return hexDecodeBytes(hmacSha256(secret, body))
 }
 
-// The same with a secret that both sides know (HS256). Use a long random one, such as `newKey()`.
+/// The same with a secret that both sides know (HS256). Use a long random one, such as `newKey()`.
 public function signToken[T : json.Codable](claims : T, secret : String) : String or Error {
     let body := headerText("HS256", "") + "." + base64Encode(claimText(claims)?, urlSafe = true)
     return body + "." + base64Encode(hs256(secret, body)?, urlSafe = true)
@@ -585,10 +589,10 @@ function isFor(text : String, name : String) : Bool {
     }
 }
 
-// The claims of a token that one of the keys signed. The token must not be too old, and it must
-// name `audience`: your app's id at the company that signs. Give None only when the company
-// writes no audience, because a token for another app would then pass. `issuer` is the company's
-// address as the token has it.
+/// The claims of a token that one of the keys signed. The token must not be too old, and it must
+/// name `audience`: your app's id at the company that signs. Give None only when the company
+/// writes no audience, because a token for another app would then pass. `issuer` is the company's
+/// address as the token has it.
 public function checkToken[T : json.Codable](
     token : String,
     keys : KeySet,
@@ -612,7 +616,7 @@ public function checkToken[T : json.Codable](
     return Error(REFUSED + (if known then "its signature is wrong" else "no key has its id"))
 }
 
-// The same for a token that `signToken` made with a secret.
+/// The same for a token that `signToken` made with a secret.
 public function checkToken[T : json.Codable](
     token : String,
     secret : String,
@@ -631,8 +635,8 @@ public function checkToken[T : json.Codable](
 
 // PASSKEYS
 
-// One passkey of one person, as your database keeps it. `id` finds it again, `key` is its public
-// key and `uses` is how often it was used, or 0 when the device does not count.
+/// One passkey of one person, as your database keeps it. `id` finds it again, `key` is its public
+/// key and `uses` is how often it was used, or 0 when the device does not count.
 public record Passkey(id : String, key : String, uses : Int)
 
 const NOT_ACCEPTED : String = "std.crypto: the passkey was not accepted: "
@@ -654,11 +658,11 @@ function passkeyReply(reply : String) : PasskeyReply or Error {
     return read ?? return Error(NOT_ACCEPTED + "the reply is not from a browser's passkey")
 }
 
-// The `id` in a reply, to look the passkey up. Nothing is checked yet.
+/// The `id` in a reply, to look the passkey up. Nothing is checked yet.
 public function passkeyId(reply : String) : String or Error = passkeyReply(reply)?.id
 
-// The challenge for one attempt, in the form that the browser's `parseCreationOptionsFromJSON` and
-// `parseRequestOptionsFromJSON` read. Keep it on the server, and accept it once.
+/// The challenge for one attempt, in the form that the browser's `parseCreationOptionsFromJSON` and
+/// `parseRequestOptionsFromJSON` read. Keep it on the server, and accept it once.
 public function passkeyChallenge() : String with Effects =
     base64Encode(secureBytes(32), urlSafe = true)
 
@@ -756,9 +760,9 @@ function passkeyKey(text : String) : PublicKey or Error {
     return Error("std.crypto: a passkey needs an ES256 or RS256 key")
 }
 
-// What to store after a person made a passkey. `reply` is the text of
-// `JSON.stringify(credential.toJSON())`, `challenge` the one that the server gave this attempt, and
-// `home` the site's address as the browser shows it, such as `https://shop.example`.
+/// What to store after a person made a passkey. `reply` is the text of
+/// `JSON.stringify(credential.toJSON())`, `challenge` the one that the server gave this attempt, and
+/// `home` the site's address as the browser shows it, such as `https://shop.example`.
 public function newPasskey(
     reply : String,
     challenge : String,
@@ -780,8 +784,8 @@ public function newPasskey(
     return Passkey(sent.id, sent.response.publicKey, passkeyUses(data))
 }
 
-// Checks that the owner of `key` answered `challenge`. Gives the passkey with its new count, to
-// store in place of the old one.
+/// Checks that the owner of `key` answered `challenge`. Gives the passkey with its new count, to
+/// store in place of the old one.
 public function checkPasskey(
     reply : String,
     key : Passkey,

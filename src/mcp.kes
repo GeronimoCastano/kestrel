@@ -19,12 +19,12 @@ import std.io
 import std.json
 import std.mcp.rt as rt
 
-// One part of a tool's answer. An image has its bytes and its media type, such as `image/png`.
+/// One part of a tool's answer. An image has its bytes and its media type, such as `image/png`.
 public enum Content { Text(String), Image(Bytes, String) }
 
-// A function that an agent may call. `mcp.tool` makes one from a Kestrel function. Build it by
-// hand for a tool that returns images: `input` is the JSON Schema of the argument, and `run`
-// gets the argument as JSON text.
+/// A function that an agent may call. `mcp.tool` makes one from a Kestrel function. Build it by
+/// hand for a tool that returns images: `input` is the JSON Schema of the argument, and `run`
+/// gets the argument as JSON text.
 public record Tool(
     name : String,
     about : String,
@@ -35,10 +35,10 @@ public record Tool(
     readOnly : Bool = false,
 )
 
-// A tool that takes a record. The agent sees the record's fields, their types, their defaults
-// and their `///` text. A String goes back as it is, any other value as JSON, and a function that
-// returns nothing answers "Done.". `readOnly` tells
-// the agent that the tool changes nothing, so it may call it without asking.
+/// A tool that takes a record. The agent sees the record's fields, their types, their defaults
+/// and their `///` text. A String goes back as it is, any other value as JSON, and a function that
+/// returns nothing answers "Done.". `readOnly` tells
+/// the agent that the tool changes nothing, so it may call it without asking.
 public function tool[I : json.Codable, O : json.Codable](
     name : String,
     about : String,
@@ -60,7 +60,7 @@ public function tool[I : json.Codable, O : json.Codable](
     )
 }
 
-// A tool that takes nothing.
+/// A tool that takes nothing.
 public function tool[O : json.Codable](
     name : String,
     about : String,
@@ -77,8 +77,8 @@ public function tool[O : json.Codable](
     )
 }
 
-// What an agent reads for a value, as `mcp.tool` answers with it. For a `Tool` that you build by
-// hand.
+/// What an agent reads for a value, as `mcp.tool` answers with it. For a `Tool` that you build by
+/// hand.
 public function content[O : json.Codable](value : O) : List[Content] {
     let form : JsonSchema[O] := json.schema()
     let text := json.encode(value)
@@ -89,8 +89,8 @@ public function content[O : json.Codable](value : O) : List[Content] {
     return [Content.Text(plain ?? text)]
 }
 
-// The `output` of a tool that answers with a value of this schema. The protocol gives an answer
-// a form only when it is an object.
+/// The `output` of a tool that answers with a value of this schema. The protocol gives an answer
+/// a form only when it is an object.
 public function resultForm[O](schema : JsonSchema[O]) : Option[String] =
     match json.parse(schema.text) {
         Error(_) => None,
@@ -143,9 +143,9 @@ function refusal(
         JObject([("code", JNumber(code.toDouble())), ("message", JString(message)), ..data]),
     )
 
-// What one program offers to an agent. `about` tells the agent when the tools help.
+/// What one program offers to an agent. `about` tells the agent when the tools help.
 public record Server(name : String, version : String, tools : List[Tool], about : String = "") {
-    // Why an agent could not use these tools, if there is a reason.
+    /// Why an agent could not use these tools, if there is a reason.
     public function problem() : Option[String] {
         let mut seen : Set[String] = Set()
         for (tool in this.tools) {
@@ -169,8 +169,8 @@ public record Server(name : String, version : String, tools : List[Tool], about 
         return None
     }
 
-    // The reply to one message of an agent, or None when the message needs no reply. `mcp.serve`
-    // calls this for each line; an HTTP server can call it with the body of a POST.
+    /// The reply to one message of an agent, or None when the message needs no reply. `mcp.serve`
+    /// calls this for each line; an HTTP server can call it with the body of a POST.
     public function answer(message : String) : Option[String] with Effects {
         let request := match json.parse(message) {
             Error(_) => return Some(refusal("null", -32700, "The message is not JSON.")),
@@ -352,8 +352,8 @@ function structured(tool : Tool, parts : List[Content]) : List[(String, Json)] {
     }
 }
 
-// Offers `tools` to the agent that started this program, until the agent closes the connection.
-// The agent reads the standard output, so while this runs, `print` writes to the standard error.
+/// Offers `tools` to the agent that started this program, until the agent closes the connection.
+/// The agent reads the standard output, so while this runs, `print` writes to the standard error.
 public function serve(
     name : String,
     version : String,

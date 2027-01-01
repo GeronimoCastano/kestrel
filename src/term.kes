@@ -6,25 +6,34 @@ import std.process
 
 function style(code : String, text : String) : String = "\u001b[" + code + "m" + text + "\u001b[0m"
 
+/// The text in bold on a terminal.
 public function bold(text : String) : String = style("1", text)
 
+/// The text in a dimmed colour on a terminal.
 public function dim(text : String) : String = style("2", text)
 
+/// The text underlined on a terminal.
 public function underline(text : String) : String = style("4", text)
 
+/// The text in red on a terminal.
 public function red(text : String) : String = style("31", text)
 
+/// The text in green on a terminal.
 public function green(text : String) : String = style("32", text)
 
+/// The text in yellow on a terminal.
 public function yellow(text : String) : String = style("33", text)
 
+/// The text in blue on a terminal.
 public function blue(text : String) : String = style("34", text)
 
+/// The text in magenta on a terminal.
 public function magenta(text : String) : String = style("35", text)
 
+/// The text in cyan on a terminal.
 public function cyan(text : String) : String = style("36", text)
 
-// A bar such as `[#####.....]  50%` for `done` out of `total`.
+/// A bar such as `[#####.....]  50%` for `done` out of `total`.
 public function progressBar(done : Int, total : Int, width : Int = 20) : String {
     let fraction := if total <= 0 then 1.0 else (done.clamp(0, total)).toDouble() / total.toDouble()
     let filled := match (fraction * width.toDouble()).floor().checkedToInt() { n => n, _ => 0 }
@@ -40,7 +49,7 @@ public const WARNING : Int = 30
 
 public const ERROR : Int = 40
 
-// Writes `message` to standard error when `level` is at least `threshold`.
+/// Writes `message` to standard error when `level` is at least `threshold`.
 public function log(threshold : Int, level : Int, message : String) : void with Effects {
     if level < threshold {
         return

@@ -32,6 +32,7 @@
 import std.json
 import std.process
 
+/// The words of a command line, sorted into flags, options and other words.
 public class Parsed {
     private final flags : Set[String]
     private final options : Map[String, String]
@@ -43,21 +44,21 @@ public class Parsed {
         this.words = words
     }
 
-    // Whether `--name` or `-n` appeared without a value.
+    /// Whether `--name` or `-n` appeared without a value.
     public function flag(name : String) : Bool = this.flags.contains(name)
 
-    // The value given as `--name value` or `--name=value`.
+    /// The value given as `--name value` or `--name=value`.
     public function option(name : String) : Option[String] = this.options.get(name)
 
-    // The value, or a fallback when the option is missing.
+    /// The value, or a fallback when the option is missing.
     public function optionOr(name : String, fallback : String) : String =
         this.options.get(name).unwrapOr(fallback)
 
-    // An option read as an Int.
+    /// An option read as an Int.
     public function intOption(name : String) : Option[Int] or Error =
         match this.options.get(name) { Some(text) => Some(parseInt(text)?), None => None }
 
-    // The words that are neither flags nor option values, in order.
+    /// The words that are neither flags nor option values, in order.
     public function positional() : List[String] = this.words
 }
 
@@ -66,8 +67,8 @@ function optionName(word : String) : String =
 
 function isOption(word : String) : Bool = word.length() > 1 && word.startsWith("-") && word != "--"
 
-// Reads `words`, usually `process.args`. `valued` names the options that take a value, so
-// `-o out.txt` keeps out.txt; any other option before a positional word is a flag.
+/// Reads `words`, usually `process.args`. `valued` names the options that take a value, so
+/// `-o out.txt` keeps out.txt; any other option before a positional word is a flag.
 public function parse(words : List[String], valued : List[String] = []) : Parsed {
     let mut flags : Set[String] = Set()
     let mut options : Map[String, String] = Map()

@@ -762,9 +762,13 @@ public quotient Real = (Int -> Int) by near {
         exact closeSelf(n => 0 * n)
     }
     has OrderedField, Numeric
+    /// The sum of two numbers.
     public function add(other : Real) : Real = Real.of(n => Real.raw(this)(n) + Real.raw(other)(n))
+    /// The number with the opposite sign.
     public function negate() : Real = Real.of(n => -Real.raw(this)(n))
+    /// The difference of two numbers.
     public function subtract(other : Real) : Real = this + -other
+    /// The product of two numbers.
     public function multiply(other : Real) : Real = Real.of(n => Real.raw(this)(Real.raw(other)(n)))
     /// The real number of a whole one.
     public static function fromInt(n : Int) : Real = Real.of(m => n * m)
@@ -776,6 +780,7 @@ public quotient Real = (Int -> Int) by near {
         match exponent { Zero => Real.fromInt(1), Succ(k) => this * this.power(k) }
     /// The number that gives 1 when multiplied by this one. Nothing is known about the inverse of 0.
     public function inverse() : Real = choose y : Real, this * y = Real.fromInt(1)
+    /// The quotient of two numbers.
     public function divide(other : Real) : Real = this * other.inverse()
     /// The size of this number, without its sign.
     public function abs() : Real =

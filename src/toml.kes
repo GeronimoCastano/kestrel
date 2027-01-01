@@ -15,6 +15,7 @@
 import std.datetime
 import std.json
 
+/// A TOML value of any form.
 public enum Toml {
     TString(String)
     TInt(Int)
@@ -687,7 +688,7 @@ function checkSealed(r : TomlReader, path : List[String]) : void or Error {
     }
 }
 
-// Reads a whole document as a TTable.
+/// Reads a whole document as a TTable.
 public function parse(text : String) : Toml or Error {
     // Raw controls and bare CR are never valid anywhere in a TOML document.
     for (i in range(text.byteLength())) {
@@ -783,23 +784,25 @@ function find(value : Toml, parts : List[String], wanted : Int) : Option[String]
     }
 }
 
-// The String or date-time text at a dotted path such as "server.host".
+/// The String or date-time text at a dotted path such as "server.host".
 public function getString(doc : Toml, path : String) : Option[String] =
     find(doc, path.split("."), 0)
 
+/// The Int at a dotted path such as "server.port", or None.
 public function getInt(doc : Toml, path : String) : Option[Int] =
     match find(doc, path.split("."), 1) {
         Some(text) => match parseInt(text) { n => Some(n), _ => None },
         None => None,
     }
 
-// A float, or an integer read as one.
+/// A float, or an integer read as one.
 public function getFloat(doc : Toml, path : String) : Option[double] =
     match find(doc, path.split("."), 2) {
         Some(text) => match parseDouble(text) { x => Some(x), _ => None },
         None => None,
     }
 
+/// The Bool at a dotted path such as "server.debug", or None.
 public function getBool(doc : Toml, path : String) : Option[Bool] =
     match find(doc, path.split("."), 3) { Some(text) => Some(text == "true"), None => None }
 
@@ -819,9 +822,9 @@ function plain(value : Toml) : Json or Error = match value {
     TTable(entries) => JObject([(name, plain(item)?) for (name, item) in entries]),
 }
 
-// Reads a document as a value of `T`, as json.decode does: a key that is missing gives the
-// default of its field, or None for an Option. `ignoreUnknown` skips keys that no field has.
-// `snakeCase` reads the field `maxSize` from `max_size`.
+/// Reads a document as a value of `T`, as json.decode does: a key that is missing gives the
+/// default of its field, or None for an Option. `ignoreUnknown` skips keys that no field has.
+/// `snakeCase` reads the field `maxSize` from `max_size`.
 public function decode[T : json.Codable](
     text : String,
     ignoreUnknown : Bool = false,

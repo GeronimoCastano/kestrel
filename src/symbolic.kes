@@ -4,10 +4,10 @@
 
 import std.math
 
-// The node kinds of an expression tree. A record wraps the tree so `Expr` can
-// carry methods and operators: enums have no method bodies. The recursive cases
-// hold `ExprKind` rather than `Expr` because a record that owns an enum that
-// owns the record has no native layout yet, while a self-recursive enum does.
+/// The node kinds of an expression tree. A record wraps the tree so `Expr` can
+/// carry methods and operators: enums have no method bodies. The recursive cases
+/// hold `ExprKind` rather than `Expr` because a record that owns an enum that
+/// owns the record has no native layout yet, while a self-recursive enum does.
 public enum ExprKind {
     Constant(double)
     Variable(String)
@@ -41,36 +41,52 @@ public record Expr(kind : ExprKind) {
         Text,
     )
 
+    /// The sum as an expression.
     public function add(other : Expr) : Expr = Expr(Add(this.kind, other.kind))
 
+    /// The sum as an expression.
     public function add(other : double) : Expr = Expr(Add(this.kind, Constant(other)))
 
+    /// The difference as an expression.
     public function subtract(other : Expr) : Expr = Expr(Subtract(this.kind, other.kind))
 
+    /// The difference as an expression.
     public function subtract(other : double) : Expr = Expr(Subtract(this.kind, Constant(other)))
 
+    /// The product as an expression.
     public function multiply(other : Expr) : Expr = Expr(Multiply(this.kind, other.kind))
 
+    /// The product as an expression.
     public function multiply(other : double) : Expr = Expr(Multiply(this.kind, Constant(other)))
 
+    /// The quotient as an expression.
     public function divide(other : Expr) : Expr = Expr(Divide(this.kind, other.kind))
 
+    /// The quotient as an expression.
     public function divide(other : double) : Expr = Expr(Divide(this.kind, Constant(other)))
 
+    /// The expression raised to a constant exponent.
     public function power(exponent : double) : Expr = Expr(Power(this.kind, exponent))
 
+    /// The expression raised to a constant exponent.
     public function power(exponent : Int) : Expr = Expr(Power(this.kind, exponent.toDouble()))
 
+    /// The opposite as an expression.
     public function negate() : Expr = Expr(Negate(this.kind))
 
+    /// The sum, for `2.0 + x`.
     public function rightAdd(left : double) : Expr = Expr(Add(Constant(left), this.kind))
 
+    /// The difference, for `2.0 - x`.
     public function rightSubtract(left : double) : Expr = Expr(Subtract(Constant(left), this.kind))
 
+    /// The product, for `2.0 * x`.
     public function rightMultiply(left : double) : Expr = Expr(Multiply(Constant(left), this.kind))
 
+    /// The quotient, for `2.0 / x`.
     public function rightDivide(left : double) : Expr = Expr(Divide(Constant(left), this.kind))
 
+    /// The expression as it is written.
     public function text() : String = render(this.kind, 0)
 }
 

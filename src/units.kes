@@ -5,12 +5,19 @@ import std.math.{PI}
 public record Duration(seconds : double) {
     has Addable, Subtractable, Multipliable[double], RightMultipliable[double], Divisible[double], Negatable
 
+    /// The duration in milliseconds.
     public function milliseconds() : double = this.seconds * 1000.0
+    /// The sum of two durations.
     public function add(other : Duration) : Duration = Duration(this.seconds + other.seconds)
+    /// The difference of two durations.
     public function subtract(other : Duration) : Duration = Duration(this.seconds - other.seconds)
+    /// The duration times a number.
     public function multiply(scale : double) : Duration = Duration(this.seconds * scale)
+    /// The duration times a number, for `2.0 * x`.
     public function rightMultiply(scale : double) : Duration = this.multiply(scale)
+    /// The duration divided by a number.
     public function divide(scale : double) : Duration = Duration(this.seconds / scale)
+    /// The duration with the opposite sign.
     public function negate() : Duration = Duration(-this.seconds)
 }
 
@@ -21,12 +28,19 @@ public function duration(milliseconds : double) : Duration = Duration(millisecon
 public record Angle(radians : double) {
     has Addable, Subtractable, Multipliable[double], RightMultipliable[double], Divisible[double], Negatable
 
+    /// The angle in degrees.
     public function degrees() : double = this.radians * 180.0 / PI
+    /// The sum of two angles.
     public function add(other : Angle) : Angle = Angle(this.radians + other.radians)
+    /// The difference of two angles.
     public function subtract(other : Angle) : Angle = Angle(this.radians - other.radians)
+    /// The angle times a number.
     public function multiply(scale : double) : Angle = Angle(this.radians * scale)
+    /// The angle times a number, for `2.0 * x`.
     public function rightMultiply(scale : double) : Angle = this.multiply(scale)
+    /// The angle divided by a number.
     public function divide(scale : double) : Angle = Angle(this.radians / scale)
+    /// The angle with the opposite sign.
     public function negate() : Angle = Angle(-this.radians)
 }
 

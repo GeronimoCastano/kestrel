@@ -386,6 +386,32 @@ fn hover_shows_the_signature_and_the_documentation() {
 }
 
 #[test]
+fn hover_describes_what_the_compiler_provides() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "provided.kes");
+    client.open(
+        &uri,
+        "import std.fs\nlet text := fs.readFile(\"a\")?\nprint(text.byteLength(), [1].sum())\n",
+    );
+    for (id, line, character, words) in [
+        (2, 1, 15, "The text of a UTF-8 file."),
+        (3, 2, 14, "How many bytes the text has in UTF-8."),
+        (4, 2, 32, "The total of the items"),
+    ] {
+        let at = json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}});
+        let response = client.request(id, "textDocument/hover", at);
+        let value = response["result"]["contents"]["value"].as_str().unwrap();
+        let (_, below) = value
+            .split_once("\n```\n\n")
+            .unwrap_or_else(|| panic!("{value}"));
+        assert!(below.contains(words), "{value}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn hover_says_whether_the_promises_of_a_function_are_proved() {
     let directory = root();
     let mut client = Client::start(directory.path());

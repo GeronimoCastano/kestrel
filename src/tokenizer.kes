@@ -36,7 +36,7 @@ private class Chunks {
         this.prev = Array.empty()
     }
 
-    // Appends one chunk and returns the position of its first token.
+    /// Appends one chunk and returns the position of its first token.
     public mut function add(ids : List[Int]) : Int {
         let base := this.tokens.length()
         let count := ids.length()
@@ -72,18 +72,19 @@ private class Trainer {
         this.merges = []
     }
 
+    /// How many tokens the vocabulary has so far.
     public function size() : Int = this.pieces.length()
 
-    // Counts one occurrence of a pair and records where it is. The heap entry
-    // carries `-left` and `-right` so that a tie goes to the smaller pair.
+    /// Counts one occurrence of a pair and records where it is. The heap entry
+    /// carries `-left` and `-right` so that a tie goes to the smaller pair.
     public mut function addPair(left : Int, right : Int, position : Int) : void {
         let count := this.countPair(left, right, position)
         this.heap.push((count, -left, -right))
     }
 
-    // The counting part of `addPair`, without a heap entry. Building the corpus
-    // counts every pair first and pushes one entry per pair afterwards, so the
-    // heap does not grow by one entry per byte.
+    /// The counting part of `addPair`, without a heap entry. Building the corpus
+    /// counts every pair first and pushes one entry per pair afterwards, so the
+    /// heap does not grow by one entry per byte.
     public mut function countPair(left : Int, right : Int, position : Int) : Int {
         let pair := (left, right)
         let count := match this.counts.get(pair) { Some(n) => n + 1, None => 1 }
@@ -94,14 +95,14 @@ private class Trainer {
         return count
     }
 
-    // Drops one occurrence of a pair. A pair that disappears keeps a count of
-    // zero, so the stale heap entries that mention it fail the check in `best`.
+    /// Drops one occurrence of a pair. A pair that disappears keeps a count of
+    /// zero, so the stale heap entries that mention it fail the check in `best`.
     public mut function dropPair(left : Int, right : Int) : void {
         let _ := this.counts.update((left, right), n => n - 1)
     }
 
-    // The most frequent pair, or None when no pair is left. Entries whose count
-    // has changed since they were pushed are discarded on the way out.
+    /// The most frequent pair, or None when no pair is left. Entries whose count
+    /// has changed since they were pushed are discarded on the way out.
     public mut function best() : Option[(Int, Int, Int)] {
         while true {
             match this.heap.pop() {
@@ -125,9 +126,9 @@ private class Trainer {
         return None
     }
 
-    // Splits the text into words and whitespace runs, then counts every pair
-    // inside a chunk. The end-of-word marker closes a word and never takes part
-    // in a pair, so no merge can cross a word boundary.
+    /// Splits the text into words and whitespace runs, then counts every pair
+    /// inside a chunk. The end-of-word marker closes a word and never takes part
+    /// in a pair, so no merge can cross a word boundary.
     public mut function build(text : String) : void {
         let n := text.byteLength()
         let mut i := 0
@@ -155,7 +156,7 @@ private class Trainer {
         }
     }
 
-    // Merges one pair everywhere it occurs and adds the new token.
+    /// Merges one pair everywhere it occurs and adds the new token.
     public mut function merge(left : Int, right : Int) : void {
         let newId := this.pieces.length()
         this.pieces.append(this.pieces[left] + this.pieces[right])
@@ -201,8 +202,8 @@ private class Trainer {
     }
 }
 
-// A byte-pair tokenizer. Train one with `Tokenizer.train`, or read a saved
-// vocabulary with `Tokenizer.load`.
+/// A byte-pair tokenizer. Train one with `Tokenizer.train`, or read a saved
+/// vocabulary with `Tokenizer.load`.
 public class Tokenizer {
     private var pieces : Array[List[Int]]
     private var merges : List[(Int, Int)]
@@ -218,10 +219,10 @@ public class Tokenizer {
         this.ranks = ranks
     }
 
-    // Trains a tokenizer on `text`. The vocabulary starts at 257 tokens and
-    // grows by one for each merge, up to `vocabularySize`. A pair merges only
-    // when it appears more than `minimumFrequency` times, so a small corpus can
-    // stop below the requested size.
+    /// Trains a tokenizer on `text`. The vocabulary starts at 257 tokens and
+    /// grows by one for each merge, up to `vocabularySize`. A pair merges only
+    /// when it appears more than `minimumFrequency` times, so a small corpus can
+    /// stop below the requested size.
     public static function train(
         text : String,
         vocabularySize : Int,
@@ -244,12 +245,12 @@ public class Tokenizer {
         return Tokenizer(trainer.pieces.toList(), trainer.merges)
     }
 
-    // The number of tokens in the vocabulary, including the byte tokens and the
-    // end-of-word marker.
+    /// The number of tokens in the vocabulary, including the byte tokens and the
+    /// end-of-word marker.
     public function vocabularySize() : Int = this.pieces.length()
 
-    // The text of one token. Byte tokens that are not valid UTF-8 on their own
-    // come out as `\xNN` escapes; the end-of-word marker is `<eow>`.
+    /// The text of one token. Byte tokens that are not valid UTF-8 on their own
+    /// come out as `\xNN` escapes; the end-of-word marker is `<eow>`.
     public function tokenText(id : Int) : String {
         if id == END_OF_WORD {
             return "<eow>"
@@ -257,8 +258,8 @@ public class Tokenizer {
         return decodeUtf8(this.pieces[id])
     }
 
-    // Turns text into token IDs. The end-of-word markers are not part of the
-    // result; `decode` puts the text back together without them.
+    /// Turns text into token IDs. The end-of-word markers are not part of the
+    /// result; `decode` puts the text back together without them.
     public function encode(text : String) : List[Int] {
         let mut out : List[Int] = []
         let chunks := splitChunks(text)
@@ -302,8 +303,8 @@ public class Tokenizer {
         return out
     }
 
-    // Turns token IDs back into text. The IDs must come from this tokenizer;
-    // an ID outside the vocabulary stops the program with a range error.
+    /// Turns token IDs back into text. The IDs must come from this tokenizer;
+    /// an ID outside the vocabulary stops the program with a range error.
     public function decode(ids : List[Int]) : String {
         let bytes : Array[Int] = Array.empty()
         for (id in ids) {
@@ -316,8 +317,8 @@ public class Tokenizer {
         return decodeUtf8(bytes.toList())
     }
 
-    // Writes the vocabulary as JSON. The file holds a format version, every
-    // token as a list of bytes, and the merged pairs in order.
+    /// Writes the vocabulary as JSON. The file holds a format version, every
+    /// token as a list of bytes, and the merged pairs in order.
     public function save(path : String) : void or Error with Effects {
         let tokens : Array[Json] = Array.empty()
         for (piece in this.pieces) {
@@ -338,8 +339,8 @@ public class Tokenizer {
         return writeText(path, json.stringify(value))
     }
 
-    // Reads a vocabulary written by `save`. A file with another format version,
-    // a missing field, or tokens that do not match their merges is an error.
+    /// Reads a vocabulary written by `save`. A file with another format version,
+    /// a missing field, or tokens that do not match their merges is an error.
     public static function load(path : String) : Tokenizer or Error with Effects {
         let text := readText(path)?
         let value := json.parse(text)?

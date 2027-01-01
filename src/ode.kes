@@ -2,6 +2,7 @@
 // A solver returns a solution or one of the OdeError cases; it never hands back
 // a silent NaN or a value it could not check.
 
+/// Why a solver gave up.
 public enum OdeError extends Error {
     // An argument is outside what the solver accepts: an empty interval, a step
     // that is not positive, an unusable tolerance, or a state of the wrong shape.
@@ -18,7 +19,7 @@ public enum OdeError extends Error {
 // points than this is refused rather than run for an unbounded time.
 const MAX_STEPS : Int = 1000000
 
-// A scalar trajectory: the solution at every recorded time, in time order.
+/// A scalar trajectory: the solution at every recorded time, in time order.
 public class Solution {
     private final stepTimes : List[double]
     private final stepValues : List[double]
@@ -28,20 +29,20 @@ public class Solution {
         this.stepValues = values
     }
 
-    // The time of every recorded point, from the start of the interval onward.
+    /// The time of every recorded point, from the start of the interval onward.
     public function times() : List[double] = this.stepTimes
 
-    // The solution at every recorded point, in the same order as times().
+    /// The solution at every recorded point, in the same order as times().
     public function values() : List[double] = this.stepValues
 
-    // How many steps separate the last recorded point from the first.
+    /// How many steps separate the last recorded point from the first.
     public function steps() : Int = this.stepTimes.length() - 1
 
-    // The value at the last recorded point.
+    /// The value at the last recorded point.
     public function finalValue() : double = this.stepValues.at(this.stepValues.length() - 1)
 
-    // The value at `t`, interpolated linearly between the two recorded points
-    // around it. `t` outside the solved range is Outside.
+    /// The value at `t`, interpolated linearly between the two recorded points
+    /// around it. `t` outside the solved range is Outside.
     public function at(t : double) : double or Error {
         let last := this.stepTimes.length() - 1
         let first := this.stepTimes.at(0)
@@ -73,8 +74,8 @@ public class Solution {
     }
 }
 
-// A vector trajectory: the state at every recorded time, in time order. Each
-// entry of values() has one component per component of y0.
+/// A vector trajectory: the state at every recorded time, in time order. Each
+/// entry of values() has one component per component of y0.
 public class SystemSolution {
     private final stepTimes : List[double]
     // An Array because a List of Lists does not index by position. It is never
@@ -86,20 +87,20 @@ public class SystemSolution {
         this.stepStates = states.toArray()
     }
 
-    // The time of every recorded point, from the start of the interval onward.
+    /// The time of every recorded point, from the start of the interval onward.
     public function times() : List[double] = this.stepTimes
 
-    // The state at every recorded point, in the same order as times().
+    /// The state at every recorded point, in the same order as times().
     public function values() : List[List[double]] = this.stepStates.toList()
 
-    // How many steps separate the last recorded point from the first.
+    /// How many steps separate the last recorded point from the first.
     public function steps() : Int = this.stepTimes.length() - 1
 
-    // The state at the last recorded point.
+    /// The state at the last recorded point.
     public function finalValue() : List[double] = this.stepStates[this.stepStates.length() - 1]
 
-    // The state at `t`, interpolated linearly component by component. `t`
-    // outside the solved range is Outside.
+    /// The state at `t`, interpolated linearly component by component. `t`
+    /// outside the solved range is Outside.
     public function at(t : double) : List[double] or Error {
         let last := this.stepTimes.length() - 1
         let first := this.stepTimes.at(0)
@@ -201,8 +202,8 @@ function rk4(
     return y + h * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
 }
 
-// Solve y' = f(t, y) with y(from) = y0 over [from, to], in uniform steps of at
-// most `step`. The last step is shortened so the grid ends exactly at `to`.
+/// Solve y' = f(t, y) with y(from) = y0 over [from, to], in uniform steps of at
+/// most `step`. The last step is shortened so the grid ends exactly at `to`.
 public function solve(
     f : (double, double) -> double,
     y0 : double,
@@ -300,9 +301,9 @@ function growth(factor : double) : double {
     return factor
 }
 
-// Solve y' = f(t, y) with y(from) = y0 over [from, to], adapting the step so the
-// estimated error of each accepted step stays within `tolerance` times
-// (1 + |y|). The last step lands exactly on `to`.
+/// Solve y' = f(t, y) with y(from) = y0 over [from, to], adapting the step so the
+/// estimated error of each accepted step stays within `tolerance` times
+/// (1 + |y|). The last step lands exactly on `to`.
 public function solveAdaptive(
     f : (double, double) -> double,
     y0 : double,
@@ -421,8 +422,8 @@ function rk4System(
     return combined(y, k1, k2, k3, k4, h)
 }
 
-// Solve the system y' = f(t, y) with y(from) = y0 over [from, to], in uniform
-// steps of at most `step`. The last step is shortened so the grid ends at `to`.
+/// Solve the system y' = f(t, y) with y(from) = y0 over [from, to], in uniform
+/// steps of at most `step`. The last step is shortened so the grid ends at `to`.
 public function system(
     f : (double, List[double]) -> List[double],
     y0 : List[double],
@@ -471,10 +472,10 @@ public function system(
     return SystemSolution(times.toList(), states.toList())
 }
 
-// Solve y' = f(t, y) over [from, to] and stop at the first step whose end point
-// satisfies `event`. The check runs once per step, after the step; the initial
-// point is not tested. When no step satisfies it, the result covers the whole
-// interval.
+/// Solve y' = f(t, y) over [from, to] and stop at the first step whose end point
+/// satisfies `event`. The check runs once per step, after the step; the initial
+/// point is not tested. When no step satisfies it, the result covers the whole
+/// interval.
 public function until(
     f : (double, double) -> double,
     y0 : double,

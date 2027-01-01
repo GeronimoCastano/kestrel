@@ -568,6 +568,14 @@ pub(crate) fn builtin_members(class: &str) -> &'static [[String; 3]] {
     builtin_table().get(class).map_or(&[], Vec::as_slice)
 }
 
+/// What the table says about a name such as `std.core.String.byteLength` or `std.fs.readFile`.
+pub(crate) fn builtin_documentation(name: &str) -> Option<String> {
+    let (owner, name) = name.rsplit_once('.')?;
+    let owner = owner.strip_prefix("std.core.").unwrap_or(owner);
+    let row = builtin_members(owner).iter().find(|row| row[0] == name)?;
+    (!row[2].is_empty()).then(|| row[2].clone())
+}
+
 /// The names of those types. The table also has `Variable.static`, for what follows the type itself.
 pub(crate) fn builtin_types<'a>() -> impl Iterator<Item = &'a str> {
     let names = builtin_table().keys().map(String::as_str);

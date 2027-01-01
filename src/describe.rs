@@ -236,6 +236,7 @@ impl Snapshot {
         let documentation = declared
             .and_then(documentation)
             .or_else(|| class.and_then(documentation))
+            .or_else(|| hover::builtin_documentation(builtin.as_deref()?))
             .unwrap_or_default();
         Description {
             span,
@@ -406,19 +407,21 @@ impl Snapshot {
         if functions.len() > code.len() {
             code.push(format!("// and {} more", functions.len() - code.len()));
         }
+        let builtin = match &first.callable {
+            Some(Callable::Builtin(name)) => Some(name.clone()),
+            _ => None,
+        };
+        let documentation = declared
+            .and_then(documentation)
+            .or_else(|| hover::builtin_documentation(builtin.as_deref()?))
+            .unwrap_or_default();
         Some(Description {
             span,
             code: code.join("\n"),
-            documentation: hover_documentation(
-                &declared.and_then(documentation).unwrap_or_default(),
-                first,
-            ),
+            documentation: hover_documentation(&documentation, first),
             name: name.to_owned(),
             file: self.file_of(declared),
-            builtin: match &first.callable {
-                Some(Callable::Builtin(name)) => Some(name.clone()),
-                _ => None,
-            },
+            builtin,
         })
     }
 

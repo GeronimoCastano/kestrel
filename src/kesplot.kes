@@ -966,10 +966,10 @@ function fmt(x : double) : String {
 
 // ---------------------------------------------------------------- styles
 
-// A Style holds the settings matplotlib calls rcParams. Styles are values:
-// use the static constructors, or Style.byName("science+ieee"), and pass one to
-// Figure. A figure keeps a private copy, so changing a style later does not
-// disturb a figure that already uses it.
+/// A Style holds the settings matplotlib calls rcParams. Styles are values:
+/// use the static constructors, or Style.byName("science+ieee"), and pass one to
+/// Figure. A figure keeps a private copy, so changing a style later does not
+/// disturb a figure that already uses it.
 public class Style {
     public var name : String
     public var figureWidth : double
@@ -1176,11 +1176,15 @@ public class Style {
         this.heatmapGrid = other.heatmapGrid
     }
 
+    /// A copy of the style. Changing it leaves the original alone.
     public function copy() : Style = Style(this)
 
+    /// Whether the style uses a serif font.
     public function isSerif() : Bool = this.fontKind == "serif"
+    /// Whether the style uses a monospaced font.
     public function isMono() : Bool = this.fontKind == "mono"
 
+    /// A copy with this font size for the text, the labels, the ticks and the legend.
     public function withFontSize(size : double) : Style {
         let next := Style(this)
         next.fontSize = size
@@ -1191,6 +1195,7 @@ public class Style {
         next
     }
 
+    /// A copy with this font family. `kind` is "serif", "sans" or "mono".
     public function withFontFamily(family : String, kind : String) : Style {
         let next := Style(this)
         next.fontFamily = family
@@ -1198,12 +1203,14 @@ public class Style {
         next
     }
 
+    /// A copy that takes the colours of new plots from this list, in turn.
     public function withColors(colors : List[String]) : Style {
         let next := Style(this)
         next.colorCycle = colors
         next
     }
 
+    /// A copy with this figure size in inches.
     public function withFigureSize(width : double, height : double) : Style {
         let next := Style(this)
         next.figureWidth = width
@@ -1211,6 +1218,7 @@ public class Style {
         next
     }
 
+    /// The names of the layers that `byName` can join with `+`.
     public static function componentNames() : List[String] =
         [
             "default",
@@ -1241,6 +1249,7 @@ public class Style {
             "notebook",
         ]
 
+    /// The names of the built-in styles.
     public static function names() : List[String] =
         [
             "default",
@@ -1272,11 +1281,13 @@ public class Style {
             "notebook",
         ]
 
+    /// Whether the name is that of a style layer. Case does not matter, and `_` or a space counts
+    /// as `-`.
     public static function isComponent(name : String) : Bool =
         containsText(Style.componentNames(), Style.normalizeName(name))
 
-    // applyComponent applies one named style layer over another. Later layers
-    // win, matching matplotlib's style composition.
+    /// applyComponent applies one named style layer over another. Later layers
+    /// win, matching matplotlib's style composition.
     public static function applyComponent(base : Style, component : String) : Style {
         let s := Style(base)
         let name := Style.normalizeName(component)
@@ -1648,10 +1659,11 @@ public class Style {
         s
     }
 
+    /// The name as styles are looked up: in lower case, with `-` in place of `_` and spaces.
     public static function normalizeName(name : String) : String =
         name.trim().toLower().replace("_", "-").replace(" ", "-")
 
-    // byName builds a style from one or more layers separated by '+'.
+    /// byName builds a style from one or more layers separated by '+'.
     public static function byName(name : String) : Style or Error {
         let clean := Style.normalizeName(name)
         if clean == "" { return Error("plot style name is empty") }
@@ -1668,43 +1680,73 @@ public class Style {
         result
     }
 
+    /// Whether `byName` finds a style with this name.
     public static function isKnown(name : String) : Bool =
         match Style.byName(name) { s => true, _ => false }
 
+    /// The style with this name, or the standard one when there is none. `byName` gives an Error
+    /// instead.
     public static function named(name : String) : Style =
         match Style.byName(name) { s => s, _ => Style() }
 
+    /// The style that a figure has when you choose none.
     public static function standard() : Style = Style()
+    /// A style: the classic Matplotlib look.
     public static function classic() : Style = Style.named("classic")
+    /// A style: the look of ggplot2.
     public static function ggplot() : Style = Style.named("ggplot")
+    /// A style: the seaborn look.
     public static function seaborn() : Style = Style.named("seaborn")
+    /// A style: the seaborn look with a white background and a grid.
     public static function seabornWhiteGrid() : Style = Style.named("seaborn-whitegrid")
+    /// A style: the look of the book Bayesian Methods for Hackers.
     public static function bmh() : Style = Style.named("bmh")
+    /// A style: a dark background.
     public static function dark() : Style = Style.named("dark")
+    /// A style: the look of FiveThirtyEight charts.
     public static function fiveThirtyEight() : Style = Style.named("fivethirtyeight")
+    /// A style: shades of grey only.
     public static function grayscale() : Style = Style.named("grayscale")
+    /// A style: the Solarized Light colours.
     public static function solarize() : Style = Style.named("solarize")
+    /// A style: few lines and little decoration.
     public static function minimal() : Style = Style.named("minimal")
+    /// A style: the look of scientific papers.
     public static function science() : Style = Style.named("science")
+    /// A style: the look of IEEE papers.
     public static function ieee() : Style = Style.named("ieee")
+    /// A style: the look of Nature papers.
     public static function nature() : Style = Style.named("nature")
+    /// A style: `science` with `ieee` on top.
     public static function scienceIeee() : Style = Style.named("science+ieee")
+    /// A style: `science` with `nature` on top.
     public static function scienceNature() : Style = Style.named("science+nature")
+    /// A style: `science` with a grid.
     public static function scienceGrid() : Style = Style.named("science+grid")
+    /// A style: `science` for scatter plots.
     public static function scienceScatter() : Style = Style.named("science+scatter")
+    /// A style: `science` with the bright colours.
     public static function scienceBright() : Style = Style.named("science+bright")
+    /// A style: `science` with the vibrant colours.
     public static function scienceVibrant() : Style = Style.named("science+vibrant")
+    /// A style: `science` with the muted colours.
     public static function scienceMuted() : Style = Style.named("science+muted")
+    /// A style: `science` with the high-visibility colours.
     public static function scienceHighVis() : Style = Style.named("science+high-vis")
+    /// A style: `science` with the high-contrast colours.
     public static function scienceHighContrast() : Style = Style.named("science+high-contrast")
+    /// A style: `science` with the light colours.
     public static function scienceLight() : Style = Style.named("science+light")
+    /// A style: `science` with the retro colours.
     public static function scienceRetro() : Style = Style.named("science+retro")
+    /// A style: larger text and lines for a notebook.
     public static function notebook() : Style = Style.named("notebook")
 }
 
+/// The name and version of the library.
 public function version() : String = "kesplot 0.2"
 
-// Reports the external tools the raster, PDF and TeX paths need.
+/// Reports the external tools the raster, PDF and TeX paths need.
 public function backendReport() : String with Effects {
     let mut out := "kesplot backends:\n"
     for (tool in ["latex", "dvisvgm", "rsvg-convert", "magick"]) {
@@ -1816,6 +1858,7 @@ class Line2D {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : Line2D =
         Line2D(
             this.xs,
@@ -1869,6 +1912,7 @@ class Points {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : Points =
         Points(
             this.xs,
@@ -1923,6 +1967,7 @@ class Bars {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : Bars =
         Bars(
             this.positions,
@@ -1972,6 +2017,7 @@ class Band {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : Band =
         Band(
             this.xs,
@@ -2031,6 +2077,7 @@ class ErrorBars {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : ErrorBars =
         ErrorBars(
             this.xs,
@@ -2085,6 +2132,7 @@ class BoxPlot {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : BoxPlot =
         BoxPlot(
             this.position,
@@ -2127,6 +2175,7 @@ class Guide {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : Guide =
         Guide(
             this.orientation,
@@ -2169,6 +2218,7 @@ class Contour {
         this.showColorBar = showColorBar
     }
 
+    /// A copy with the same contents.
     public function copy() : Contour =
         Contour(
             this.matrix,
@@ -2215,6 +2265,7 @@ class Heatmap {
         this.showColorBar = showColorBar
     }
 
+    /// A copy with the same contents.
     public function copy() : Heatmap =
         Heatmap(
             this.matrix,
@@ -2268,6 +2319,7 @@ class Pie {
         this.edgeWidth = edgeWidth
     }
 
+    /// A copy with the same contents.
     public function copy() : Pie =
         Pie(
             this.values,
@@ -2326,6 +2378,7 @@ class Annotation {
         this.alpha = alpha
     }
 
+    /// A copy with the same contents.
     public function copy() : Annotation =
         Annotation(
             this.textX,
@@ -2382,6 +2435,7 @@ class TextMark {
         this.alpha = alpha
     }
 
+    /// A copy with the same contents.
     public function copy() : TextMark =
         TextMark(
             this.x,
@@ -2431,6 +2485,7 @@ class LegendItem {
         this.alpha = alpha
     }
 
+    /// A copy with the same contents.
     public function copy() : LegendItem =
         LegendItem(
             this.label,
@@ -2468,6 +2523,7 @@ class ColorBar {
         this.label = label
     }
 
+    /// A copy with the same contents.
     public function copy() : ColorBar {
         let next := ColorBar()
         next.visible = this.visible
@@ -2731,27 +2787,41 @@ class Axes {
         this.legendItems = copyLegendItems(other.legendItems)
     }
 
+    /// A copy with the same contents.
     public function copy() : Axes = Axes(this)
 
+    /// Adds a line to the axes.
     public mut function addLine(move line : Line2D) : void { this.lines.append(line) }
+    /// Adds point markers to the axes.
     public mut function addPoints(move points : Points) : void { this.points.append(points) }
+    /// Adds bars to the axes.
     public mut function addBars(move bars : Bars) : void { this.bars.append(bars) }
+    /// Adds a filled band between two lines to the axes.
     public mut function addBand(move band : Band) : void { this.bands.append(band) }
+    /// Adds error bars to the axes.
     public mut function addErrorBars(move errors : ErrorBars) : void { this.errors.append(errors) }
+    /// Adds one box of a box plot to the axes.
     public mut function addBox(move box : BoxPlot) : void { this.boxes.append(box) }
+    /// Adds a horizontal or vertical guide line to the axes.
     public mut function addGuide(move guide : Guide) : void { this.guides.append(guide) }
+    /// Adds contour lines to the axes.
     public mut function addContour(move contour : Contour) : void { this.contours.append(contour) }
+    /// Adds a heat map to the axes.
     public mut function addHeatmap(move map : Heatmap) : void { this.heatmaps.append(map) }
+    /// Adds a pie chart to the axes.
     public mut function addPie(move pie : Pie) : void { this.pies.append(pie) }
+    /// Adds a text to the axes.
     public mut function addText(move text : TextMark) : void { this.labels.append(text) }
+    /// Adds a text with an arrow to the axes.
     public mut function addAnnotation(move annotation : Annotation) : void {
         this.annotations.append(annotation)
     }
+    /// Adds one entry to the legend.
     public mut function addLegendItem(move item : LegendItem) : void {
         this.legendItems.append(item)
     }
 
-    // categories maps labels to stable integer positions, adding new labels.
+    /// categories maps labels to stable integer positions, adding new labels.
     public mut function categories(labels : List[String]) : List[double] {
         let mut out : Array[double] = Array.empty()
         for (label in labels) {
@@ -2771,6 +2841,7 @@ class Axes {
         out.toList()
     }
 
+    /// The position of each label on the y axis. A new label gets the next free one.
     public mut function categoriesY(labels : List[String]) : List[double] {
         let mut out : Array[double] = Array.empty()
         for (label in labels) {
@@ -6321,6 +6392,8 @@ function seriesLabel(series : Series) : String =
     if series.name == "" then (if series.indexName == "" then "value" else series.indexName)
     else series.name
 
+/// One or more panels with plots. Add data with methods such as `plot` and `bar`, then call `save`,
+/// or let a notebook show the figure.
 public class Figure {
     has Text
 
@@ -6353,11 +6426,18 @@ public class Figure {
 
     // ---- figure shape and panels
 
+    /// How many panels the figure has.
     public function panelCount() : Int = this.rows * this.cols
+    /// How many rows of panels the figure has.
     public function panelRows() : Int = this.rows
+    /// How many columns of panels the figure has.
     public function panelColumns() : Int = this.cols
+    /// The index of the panel that the next calls draw in. The first is 0, and they count row by
+    /// row.
     public function currentPanel() : Int = this.currentIndex
 
+    /// Divides the figure into a grid of empty panels and chooses the first. It removes what was
+    /// drawn before, and a small figure grows to make room.
     public mut function subplots(rows : Int, cols : Int) : void {
         let r := max(1, rows)
         let c := max(1, cols)
@@ -6374,6 +6454,8 @@ public class Figure {
         this.loaded[0] = true
     }
 
+    /// Chooses the panel that the next calls draw in, counted from 0, row by row. An index outside
+    /// the grid changes nothing.
     public mut function panel(index : Int) : void {
         let count := this.rows * this.cols
         if index < 0 || index >= count || index == this.currentIndex { return }
@@ -6388,6 +6470,7 @@ public class Figure {
         this.currentIndex = index
     }
 
+    /// Chooses the next panel. After the last one comes the first.
     public mut function nextPanel() : void {
         let count := this.rows * this.cols
         if count <= 1 { return }
@@ -6395,30 +6478,39 @@ public class Figure {
         this.panel(next)
     }
 
+    /// Sets the title above all panels. Without a size it is a little larger than the text.
     public mut function figureTitleText(text : String, size : double = -1.0) : void {
         this.figureTitle = text
         this.figureTitleSize = if size > 0.0 then size else this.style.fontSize + 3.0
     }
 
+    /// Sets the width and height of the figure in inches. Each is at least 1.
     public mut function size(width : double, height : double) : void {
         this.figureWidth = max(1.0, width)
         this.figureHeight = max(1.0, height)
     }
 
+    /// Draws the figure in this style.
     public mut function useStyle(next : Style) : void {
         this.style = Style(next)
         this.figureTitleSize = this.style.fontSize + 3.0
     }
 
+    /// Draws the figure in the style with this name, such as "ggplot" or "science+ieee". An unknown
+    /// name is an Error.
     public mut function useStyleName(name : String) : void or Error {
         let next := Style.byName(name)?
         this.useStyle(next)
     }
 
+    /// Draws the figure in the style with this name, such as "ggplot" or "science+ieee". An unknown
+    /// name is an Error.
     public mut function useTheme(name : String) : void or Error = this.useStyleName(name)
 
+    /// The name of the figure's style.
     public function styleName() : String = this.style.name
 
+    /// Sets where the plots begin and end, as parts of the figure's width and height from 0 to 1.
     public mut function margins(left : double, right : double, bottom : double, top : double) : void {
         this.style.left = clamp(left, 0.0, 0.95)
         this.style.right = clamp(right, 0.05, 1.0)
@@ -6426,11 +6518,14 @@ public class Figure {
         this.style.top = clamp(top, 0.05, 1.0)
     }
 
+    /// Sets the space between panels: `wSpace` between columns and `hSpace` between rows.
     public mut function spacing(wSpace : double, hSpace : double) : void {
         this.style.wSpace = max(0.0, wSpace)
         this.style.hSpace = max(0.0, hSpace)
     }
 
+    /// Does nothing, because every figure already fits its labels. It is here for code that comes
+    /// from Matplotlib.
     public mut function tightLayout() : void {
         // Layout is computed from labels and tick text for every render; kept
         // as a no-op so code written for matplotlib still reads naturally.
@@ -6438,11 +6533,17 @@ public class Figure {
 
     // ---- axes settings
 
+    /// Sets the title of the current panel.
     public mut function title(text : String) : void { this.current.title = text }
+    /// Sets the label of the x axis.
     public mut function xLabel(text : String) : void { this.current.xLabel = text }
+    /// Sets the label of the y axis.
     public mut function yLabel(text : String) : void { this.current.yLabel = text }
+    /// Sets the scale of the x axis: "linear" or "log".
     public mut function xScale(scale : String) : void { this.current.xScale = scale.toLower() }
+    /// Sets the scale of the y axis: "linear" or "log".
     public mut function yScale(scale : String) : void { this.current.yScale = scale.toLower() }
+    /// Sets where the x axis begins and ends. A low end above the high one reverses the axis.
     public mut function xLimits(low : double, high : double) : void {
         if finite(low) && finite(high) && low > high {
             this.current.xMin = high
@@ -6454,6 +6555,7 @@ public class Figure {
             this.current.xInverted = false
         }
     }
+    /// Sets where the y axis begins and ends. A low end above the high one reverses the axis.
     public mut function yLimits(low : double, high : double) : void {
         if finite(low) && finite(high) && low > high {
             this.current.yMin = high
@@ -6465,50 +6567,70 @@ public class Figure {
             this.current.yInverted = false
         }
     }
+    /// Lets the data choose the limits of the x axis again.
     public mut function xAuto() : void {
         this.current.xMin =
             nanValue(); this.current.xMax = nanValue(); this.current.xInverted = false
     }
+    /// Reverses the x axis, or turns it back.
     public mut function invertX() : void { this.current.xInverted = !this.current.xInverted }
+    /// Reverses the y axis, or turns it back.
     public mut function invertY() : void { this.current.yInverted = !this.current.yInverted }
+    /// Lets the data choose the limits of the y axis again.
     public mut function yAuto() : void {
         this.current.yMin =
             nanValue(); this.current.yMax = nanValue(); this.current.yInverted = false
     }
+    /// Turns the labels of the x ticks by this many degrees.
     public mut function xTickRotation(degrees : double) : void {
         this.current.xTickRotation = degrees
     }
+    /// Sets the aspect of the panel, such as "equal" for the same scale on both axes.
     public mut function aspect(value : String) : void { this.current.aspect = value.toLower() }
 
+    /// Sets the ticks of the x axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function xTicks(positions : List[double]) : void {
         this.current.xTickPositions = positions
         this.current.xTickLabels = []
     }
+    /// Sets the ticks of the x axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function xTicks(positions : List[double], labels : List[String]) : void {
         this.current.xTickPositions = positions
         this.current.xTickLabels = labels
     }
+    /// Sets the ticks of the x axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function xTicks(labels : List[String]) : void {
         this.current.xTickPositions = [i.toDouble() for i in range(labels.length())]
         this.current.xTickLabels = labels
     }
+    /// Sets the ticks of the y axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function yTicks(positions : List[double]) : void {
         this.current.yTickPositions = positions
         this.current.yTickLabels = []
     }
+    /// Sets the ticks of the y axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function yTicks(positions : List[double], labels : List[String]) : void {
         this.current.yTickPositions = positions
         this.current.yTickLabels = labels
     }
+    /// Sets the ticks of the y axis: their positions, their labels or both. Labels alone stand at
+    /// 0, 1, 2 and so on.
     public mut function yTicks(labels : List[String]) : void {
         this.current.yTickPositions = [i.toDouble() for i in range(labels.length())]
         this.current.yTickLabels = labels
     }
 
+    /// Shows or hides the grid. `axis` chooses "x", "y" or both.
     public mut function grid(enabled : Bool) : void {
         this.current.gridX = if enabled then 1 else 0
         this.current.gridY = if enabled then 1 else 0
     }
+    /// Shows or hides the grid. `axis` chooses "x", "y" or both.
     public mut function grid(enabled : Bool, axis : String) : void {
         let which := axis.toLower()
         if which == "x" {
@@ -6520,16 +6642,19 @@ public class Figure {
             this.current.gridY = if enabled then 1 else 0
         }
     }
+    /// Shows or hides the grid lines between the ticks.
     public mut function minorGrid(enabled : Bool) : void {
         this.current.minorX = if enabled then 1 else 0
         this.current.minorY = if enabled then 1 else 0
     }
+    /// Hides the four lines around the panel.
     public mut function hideSpines() : void {
         this.current.showTop = false
         this.current.showRight = false
         this.current.showLeft = false
         this.current.showBottom = false
     }
+    /// Chooses which of the four lines around the panel are shown.
     public mut function spines(top : Bool, right : Bool, left : Bool, bottom : Bool) : void {
         this.current.showTop = top
         this.current.showRight = right
@@ -6537,31 +6662,40 @@ public class Figure {
         this.current.showBottom = bottom
     }
 
+    /// Shows the legend, if you like at a position and with a title.
     public mut function legend() : void {
         this.current.legendShown = true
     }
+    /// Shows the legend, if you like at a position and with a title.
     public mut function legend(position : String) : void {
         this.current.legendShown = true
         this.current.legendPosition = position
     }
+    /// Shows the legend, if you like at a position and with a title.
     public mut function legend(position : String, title : String) : void {
         this.current.legendShown = true
         this.current.legendPosition = position
         this.current.legendTitle = title
     }
+    /// Sets the title of the legend.
     public mut function legendTitle(title : String) : void { this.current.legendTitle = title }
+    /// Sets how many columns the legend has. 0 lets the figure choose.
     public mut function legendColumns(columns : Int) : void {
         this.current.legendColumns = max(0, columns)
     }
+    /// Shows or hides the frame of the legend.
     public mut function legendFrame(enabled : Bool) : void {
         this.current.legendFrame = if enabled then 1 else 0
     }
 
+    /// Sets the colours that new plots take in turn.
     public mut function colors(values : List[String]) : void { this.style.colorCycle = values }
+    /// Sets the font family of the figure. `kind` is "serif", "sans" or "mono".
     public mut function fontFamily(family : String, kind : String = "sans") : void {
         this.style.fontFamily = family
         this.style.fontKind = kind
     }
+    /// Sets the font size of the figure. The title above the panels follows it.
     public mut function fontSize(size : double) : void {
         this.style = this.style.withFontSize(size)
         this.figureTitleSize = size + 3.0
@@ -6609,6 +6743,7 @@ public class Figure {
 
     // ---- line plots
 
+    /// Adds a line from plain lists. `plot` is the usual way.
     public mut function addLineValues(
         xs : List[double],
         ys : List[double],
@@ -6653,6 +6788,8 @@ public class Figure {
         }
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         y : List[double],
         label : String = "",
@@ -6680,6 +6817,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         y : List[Int],
         label : String = "",
@@ -6704,6 +6843,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[double],
         y : List[double],
@@ -6731,6 +6872,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[Int],
         y : List[double],
@@ -6757,6 +6900,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[double],
         y : List[Int],
@@ -6783,6 +6928,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[Int],
         y : List[Int],
@@ -6809,6 +6956,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[String],
         y : List[double],
@@ -6836,6 +6985,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[String],
         y : List[Int],
@@ -6862,6 +7013,7 @@ public class Figure {
         )
     }
 
+    /// Draws a line that goes in steps. `where` tells on which side of a point the step is.
     public mut function step(
         x : List[double],
         y : List[double],
@@ -6888,6 +7040,7 @@ public class Figure {
         )
     }
 
+    /// Draws a line that goes in steps. `where` tells on which side of a point the step is.
     public mut function step(
         x : List[Int],
         y : List[double],
@@ -6914,6 +7067,7 @@ public class Figure {
         )
     }
 
+    /// Draws a Series as a line.
     public mut function plotSeries(
         series : Series,
         label : String = "",
@@ -6963,6 +7117,7 @@ public class Figure {
 
     // ---- scatter plots
 
+    /// Adds points from plain lists. `scatter` is the usual way.
     public mut function addScatterValues(
         xs : List[double],
         ys : List[double],
@@ -7003,6 +7158,7 @@ public class Figure {
         if label != "" { this.legendMarker(label, chosen, chosenMarker, size, alpha) }
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[double],
         y : List[double],
@@ -7030,6 +7186,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[Int],
         y : List[double],
@@ -7054,6 +7211,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[double],
         y : List[Int],
@@ -7078,6 +7236,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[Int],
         y : List[Int],
@@ -7102,6 +7261,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[String],
         y : List[double],
@@ -7129,6 +7289,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         x : List[double],
         y : List[double],
@@ -7156,6 +7317,7 @@ public class Figure {
         )
     }
 
+    /// Draws a point for each value of a Series.
     public mut function scatterSeries(
         series : Series,
         label : String = "",
@@ -7201,6 +7363,7 @@ public class Figure {
 
     // ---- bars
 
+    /// Adds bars from plain lists. `bar` is the usual way.
     public mut function addBarsValues(
         positions : List[double],
         heights : List[double],
@@ -7242,6 +7405,8 @@ public class Figure {
         if label != "" { this.legendPatch(label, chosen, alpha) }
     }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         labels : List[String],
         values : List[double],
@@ -7270,6 +7435,8 @@ public class Figure {
         )
     }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         labels : List[String],
         values : List[Int],
@@ -7294,6 +7461,8 @@ public class Figure {
         )
     }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         positions : List[double],
         values : List[double],
@@ -7321,6 +7490,8 @@ public class Figure {
         )
     }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         positions : List[Int],
         values : List[double],
@@ -7345,6 +7516,7 @@ public class Figure {
         )
     }
 
+    /// Draws a horizontal bar for each value, at labels or at positions.
     public mut function barH(
         labels : List[String],
         values : List[double],
@@ -7373,6 +7545,7 @@ public class Figure {
         )
     }
 
+    /// Draws a horizontal bar for each value, at labels or at positions.
     public mut function barH(
         labels : List[String],
         values : List[Int],
@@ -7399,6 +7572,7 @@ public class Figure {
 
     // ---- bands and areas
 
+    /// Adds a filled band from plain lists. `fillBetween` is the usual way.
     public mut function addBandValues(
         xs : List[double],
         lower : List[double],
@@ -7433,6 +7607,7 @@ public class Figure {
         if label != "" { this.legendPatch(label, chosen, alpha) }
     }
 
+    /// Fills the area between a lower and an upper line.
     public mut function fillBetween(
         x : List[double],
         lower : List[double],
@@ -7458,6 +7633,7 @@ public class Figure {
         )
     }
 
+    /// Fills the area between a lower and an upper line.
     public mut function fillBetween(
         x : List[Int],
         lower : List[double],
@@ -7482,6 +7658,7 @@ public class Figure {
         )
     }
 
+    /// Fills the area between a lower and an upper line.
     public mut function fillBetween(
         x : List[double],
         lower : List[Int],
@@ -7506,6 +7683,7 @@ public class Figure {
         )
     }
 
+    /// Fills the area between a line and `base`.
     public mut function area(
         x : List[double],
         y : List[double],
@@ -7529,6 +7707,7 @@ public class Figure {
         )
     }
 
+    /// Fills the area between a line and `base`.
     public mut function area(
         x : List[Int],
         y : List[double],
@@ -7553,6 +7732,7 @@ public class Figure {
 
     // ---- error bars and stems
 
+    /// Adds points with error bars from plain lists. `errorBar` is the usual way.
     public mut function plotErrorValues(
         xs : List[double],
         ys : List[double],
@@ -7613,6 +7793,8 @@ public class Figure {
         }
     }
 
+    /// Draws points with vertical error bars. Give one error for both sides, or the low and the
+    /// high one.
     public mut function errorBar(
         x : List[double],
         y : List[double],
@@ -7643,6 +7825,8 @@ public class Figure {
         )
     }
 
+    /// Draws points with vertical error bars. Give one error for both sides, or the low and the
+    /// high one.
     public mut function errorBar(
         x : List[Int],
         y : List[double],
@@ -7669,6 +7853,8 @@ public class Figure {
         )
     }
 
+    /// Draws points with vertical error bars. Give one error for both sides, or the low and the
+    /// high one.
     public mut function errorBar(
         x : List[double],
         y : List[double],
@@ -7700,6 +7886,7 @@ public class Figure {
         )
     }
 
+    /// Draws a Series as points with error bars.
     public mut function errorBarSeries(
         series : Series,
         yErr : List[double],
@@ -7748,6 +7935,7 @@ public class Figure {
         }
     }
 
+    /// Draws a thin line from `base` to each value, with a marker on its end.
     public mut function stem(
         x : List[double],
         y : List[double],
@@ -7783,6 +7971,7 @@ public class Figure {
         )
     }
 
+    /// Draws a thin line from `base` to each value, with a marker on its end.
     public mut function stem(
         x : List[Int],
         y : List[double],
@@ -7921,6 +8110,8 @@ public class Figure {
         }
     }
 
+    /// Draws a histogram. Give the number of bins or the edges between them. `density` scales it to
+    /// an area of 1, and `cumulative` adds up the bins.
     public mut function hist(
         values : List[double],
         bins : Int = 10,
@@ -7958,6 +8149,8 @@ public class Figure {
         )
     }
 
+    /// Draws a histogram. Give the number of bins or the edges between them. `density` scales it to
+    /// an area of 1, and `cumulative` adds up the bins.
     public mut function hist(
         values : List[Int],
         bins : Int = 10,
@@ -7984,6 +8177,8 @@ public class Figure {
         )
     }
 
+    /// Draws a histogram. Give the number of bins or the edges between them. `density` scales it to
+    /// an area of 1, and `cumulative` adds up the bins.
     public mut function hist(
         values : List[double],
         edges : List[double],
@@ -8010,6 +8205,7 @@ public class Figure {
         )
     }
 
+    /// Draws a histogram of a Series.
     public mut function histSeries(
         series : Series,
         bins : Int = 10,
@@ -8079,6 +8275,7 @@ public class Figure {
         if label != "" { this.legendPatch(label, chosen, 0.35) }
     }
 
+    /// Draws one box of a box plot: the quartiles, the median and the whiskers of the values.
     public mut function box(
         values : List[double],
         label : String = "",
@@ -8088,6 +8285,7 @@ public class Figure {
         this.addBoxGroup(values, label, this.current.boxes.length().toDouble(), color, width)
     }
 
+    /// Draws one box of a box plot: the quartiles, the median and the whiskers of the values.
     public mut function box(
         values : List[Int],
         label : String = "",
@@ -8097,6 +8295,7 @@ public class Figure {
         this.box([v.toDouble() for v in values], label = label, color = color, width = width)
     }
 
+    /// Draws one box for each group of values.
     public mut function boxPlot(
         groups : List[List[double]],
         labels : List[String] = [],
@@ -8115,6 +8314,7 @@ public class Figure {
         }
     }
 
+    /// Draws a box for the values of a Series.
     public mut function boxSeries(
         series : Series,
         label : String = "",
@@ -8131,6 +8331,7 @@ public class Figure {
 
     // ---- heatmaps
 
+    /// Draws a matrix as coloured cells, with a colour bar if you like.
     public mut function heatmap(
         matrix : List[List[double]],
         rowLabels : List[String] = [],
@@ -8177,6 +8378,7 @@ public class Figure {
         this.current.colorCount = this.current.colorCount + 1
     }
 
+    /// Draws a heat map whose colours go from `vmin` to `vmax`.
     public mut function heatmapScaled(
         matrix : List[List[double]],
         rowLabels : List[String],
@@ -8211,6 +8413,7 @@ public class Figure {
         this.current.colorBar.visible = colorBar
     }
 
+    /// Draws a matrix as an image. It is a heat map without labels.
     public mut function imShow(
         matrix : List[List[double]],
         cMap : String = "viridis",
@@ -8221,6 +8424,7 @@ public class Figure {
 
     // ---- pie charts
 
+    /// Draws a pie chart. `donut` cuts out the middle, and `explode` moves slices outwards.
     public mut function pie(
         values : List[double],
         labels : List[String] = [],
@@ -8264,6 +8468,7 @@ public class Figure {
         }
     }
 
+    /// Draws a pie chart. `donut` cuts out the middle, and `explode` moves slices outwards.
     public mut function pie(
         values : List[Int],
         labels : List[String] = [],
@@ -8288,6 +8493,8 @@ public class Figure {
 
     // ---- text
 
+    /// Writes a text at a place in the panel, in the units of the data unless `coordinate` says
+    /// otherwise.
     public mut function text(
         x : double,
         y : double,
@@ -8319,6 +8526,8 @@ public class Figure {
         )
     }
 
+    /// Writes a text at a place in the panel, where (0, 0) is the lower left corner and (1, 1) the
+    /// upper right one.
     public mut function textAxes(
         x : double,
         y : double,
@@ -8429,21 +8638,26 @@ public class Figure {
         svg.text()
     }
 
+    /// The figure as SVG, without TeX or any other program.
     public function toSvgFallback() : String =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + this.renderBody()
 
+    /// The figure as SVG. Formulas are set with TeX when it is installed.
     public function toSvg() : String or Error with Effects {
         let body := this.renderBody()
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + applyTex(body, "")?
     }
 
+    /// The figure as SVG. Formulas are set with TeX when it is installed.
     public function toSvgTex() : String or Error with Effects = this.toSvg()
 
+    /// The figure as a piece of HTML, for a page that you have already.
     public function toHtml() : String or Error with Effects {
         let body := this.renderBody()
         "<div style=\"max-width:100%;display:inline-block\">" + applyTex(body, "")? + "</div>"
     }
 
+    /// The figure as a complete web page.
     public function toHtmlPage() : String or Error with Effects {
         let page := this.toHtml()?
         "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" +
@@ -8452,8 +8666,8 @@ public class Figure {
             page + "\n</body>\n</html>\n"
     }
 
-    // The notebook display must return one String, so an unavailable TeX
-    // installation falls back to the Unicode preview instead of failing the cell.
+    /// The notebook display must return one String, so an unavailable TeX
+    /// installation falls back to the Unicode preview instead of failing the cell.
     public function html() : String with Effects {
         match this.toHtml() {
             page => page,
@@ -8462,6 +8676,8 @@ public class Figure {
         }
     }
 
+    /// Writes a text at a place in the panel, in the units of the data unless `coordinate` says
+    /// otherwise.
     public function text() : String =
         "Figure(" +
             this.rows.text() +
@@ -8472,6 +8688,8 @@ public class Figure {
             "x" +
             trimZeroes(fixedDecimals(this.figureHeight, 2)) + " in, style " + this.style.name + ")"
 
+    /// Writes the figure to a file. The name chooses the format: .svg, .html, .png, .jpg, .pdf or
+    /// .ps. `dpi` sets the dots per inch of an image.
     public function save(path : String, dpi : Int = -1) : void or Error with Effects {
         let lower := path.toLower()
         if lower.endsWith(".svg") {
@@ -8508,6 +8726,8 @@ public class Figure {
 
     // ---- Kesdas frames and series
 
+    /// Draws the columns of a DataFrame. `kind` chooses the plot, such as "line" or "bar". Without
+    /// `y` it takes every numeric column.
     public mut function plotFrame(
         frame : DataFrame,
         x : String = "",
@@ -8686,6 +8906,8 @@ public class Figure {
             Error("unknown plot kind: " + kind)
         }
 
+    /// Draws the columns of a DataFrame. `kind` chooses the plot, such as "line" or "bar". Without
+    /// `y` it takes every numeric column.
     public mut function plotFrame(
         frame : DataFrame,
         x : String,
@@ -8717,6 +8939,7 @@ public class Figure {
             )
         }
 
+    /// Draws the columns of a DataFrame as vertical bars, side by side or stacked.
     public mut function barFrame(
         frame : DataFrame,
         x : String = "",
@@ -8742,6 +8965,7 @@ public class Figure {
             )
         }
 
+    /// Draws the columns of a DataFrame as vertical bars, side by side or stacked.
     public mut function barFrame(
         frame : DataFrame,
         x : String,
@@ -8765,6 +8989,7 @@ public class Figure {
             )
         }
 
+    /// Draws the columns of a DataFrame as horizontal bars, side by side or stacked.
     public mut function barHFrame(
         frame : DataFrame,
         x : String = "",
@@ -8785,6 +9010,7 @@ public class Figure {
             )
         }
 
+    /// Draws the columns of a DataFrame as filled areas.
     public mut function areaFrame(
         frame : DataFrame,
         x : String = "",
@@ -8805,6 +9031,7 @@ public class Figure {
             )
         }
 
+    /// Draws the columns of a DataFrame as lines that go in steps.
     public mut function stepFrame(
         frame : DataFrame,
         x : String = "",
@@ -8816,6 +9043,8 @@ public class Figure {
             this.plotFrame(frame, x, y, kind = "step", colors = colors, labels = labels)
         }
 
+    /// Draws a point for each row of a DataFrame. `colorBy` and `sizeBy` name the columns for the
+    /// colour and the size.
     public mut function scatterFrame(
         frame : DataFrame,
         x : String = "",
@@ -8961,6 +9190,7 @@ public class Figure {
             this.current.colorCount = this.current.colorCount + 1
         }
 
+    /// Draws a histogram of one column of a DataFrame, or of several.
     public mut function histFrame(
         frame : DataFrame,
         columns : List[String] = [],
@@ -8994,6 +9224,7 @@ public class Figure {
             if names.length() > 1 { this.current.legendShown = true }
         }
 
+    /// Draws a histogram of one column of a DataFrame, or of several.
     public mut function histFrame(
         frame : DataFrame,
         column : String,
@@ -9019,6 +9250,7 @@ public class Figure {
             )
         }
 
+    /// Draws a box for each of the columns of a DataFrame.
     public mut function boxFrame(
         frame : DataFrame,
         columns : List[String] = [],
@@ -9039,6 +9271,7 @@ public class Figure {
             this.current.legendShown = false
         }
 
+    /// Draws the numbers of a DataFrame as a heat map.
     public mut function heatmapFrame(
         frame : DataFrame,
         columns : List[String] = [],
@@ -9064,6 +9297,8 @@ public class Figure {
             this.heatmap(matrix, rowLabels, names, cMap, colorBar, colorBarLabel, false)
         }
 
+    /// Draws a pie chart of one column of a DataFrame. `labels` names the column with the names of
+    /// the slices.
     public mut function pieFrame(
         frame : DataFrame,
         values : String,
@@ -9092,12 +9327,14 @@ public class Figure {
             )
         }
 
+    /// Draws a Series as a line.
     public mut function lineSeries(series : Series, label : String = "", color : String = "") : void {
         this.plotSeries(series, label = label, color = color)
     }
 
     // ---- guides and stacked areas
 
+    /// Draws a horizontal line across the panel at a y value.
     public mut function hLine(
         y : double,
         label : String = "",
@@ -9116,6 +9353,7 @@ public class Figure {
         if label != "" { this.legendLine(label, chosen, dash, "", actualWidth, 0.0, alpha) }
     }
 
+    /// Draws a vertical line across the panel at an x value.
     public mut function vLine(
         x : double,
         label : String = "",
@@ -9134,6 +9372,7 @@ public class Figure {
         if label != "" { this.legendLine(label, chosen, dash, "", actualWidth, 0.0, alpha) }
     }
 
+    /// Draws a horizontal line across the panel at a y value.
     public mut function axHLine(
         y : double,
         label : String = "",
@@ -9152,6 +9391,7 @@ public class Figure {
         )
     }
 
+    /// Draws a vertical line across the panel at an x value.
     public mut function axVLine(
         x : double,
         label : String = "",
@@ -9170,6 +9410,7 @@ public class Figure {
         )
     }
 
+    /// Draws a horizontal line across the panel at each of several y values.
     public mut function hLines(
         values : List[double],
         label : String = "",
@@ -9192,6 +9433,7 @@ public class Figure {
         }
     }
 
+    /// Draws a vertical line across the panel at each of several x values.
     public mut function vLines(
         values : List[double],
         label : String = "",
@@ -9214,6 +9456,7 @@ public class Figure {
         }
     }
 
+    /// Draws areas on top of each other, one for each series.
     public mut function stackPlot(
         x : List[double],
         series : List[List[double]],
@@ -9245,6 +9488,7 @@ public class Figure {
         }
     }
 
+    /// Draws the columns of a DataFrame as areas on top of each other.
     public mut function stackPlotFrame(
         frame : DataFrame,
         x : String = "",
@@ -9272,6 +9516,7 @@ public class Figure {
             if names.length() > 1 { this.current.legendShown = true }
         }
 
+    /// Writes a bold label above the upper left corner of the panel, such as "a" or "b".
     public mut function panelLabel(text : String) : void {
         this.current.addText(
             TextMark(
@@ -9290,8 +9535,10 @@ public class Figure {
         )
     }
 
+    /// Writes a bold label above the upper left corner of the panel, such as "a" or "b".
     public mut function cLabel(text : String) : void = this.panelLabel(text)
 
+    /// Draws points with error bars in both directions.
     public mut function errorBarXY(
         x : List[double],
         y : List[double],
@@ -9323,6 +9570,7 @@ public class Figure {
         )
     }
 
+    /// Draws a horizontal bar for each value, at labels or at positions.
     public mut function barH(
         positions : List[double],
         values : List[double],
@@ -9349,6 +9597,7 @@ public class Figure {
         )
     }
 
+    /// Draws a horizontal bar for each value, at labels or at positions.
     public mut function barH(
         positions : List[Int],
         values : List[double],
@@ -9371,6 +9620,8 @@ public class Figure {
         )
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         x : List[double],
         series : List[List[double]],
@@ -9387,6 +9638,8 @@ public class Figure {
         if labels.length() > 0 || series.length() > 1 { this.current.legendShown = true }
     }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         series : List[List[double]],
         labels : List[String] = [],
@@ -9451,6 +9704,8 @@ public class Figure {
         this.current.colorBar.visible = colorBar
     }
 
+    /// Draws lines of equal height over a matrix. Give the number of levels or the levels
+    /// themselves.
     public mut function contour(
         matrix : List[List[double]],
         levels : Int = 7,
@@ -9483,6 +9738,8 @@ public class Figure {
         )
     }
 
+    /// Draws lines of equal height over a matrix. Give the number of levels or the levels
+    /// themselves.
     public mut function contour(
         matrix : List[List[double]],
         levels : List[double],
@@ -9505,6 +9762,7 @@ public class Figure {
         )
     }
 
+    /// Draws lines of equal height over the numbers of a DataFrame.
     public mut function contourFrame(
         frame : DataFrame,
         columns : List[String] = [],
@@ -9540,6 +9798,7 @@ public class Figure {
             )
         }
 
+    /// Writes a text at `textX`, `textY`, with an arrow that points at `xyX`, `xyY`.
     public mut function annotate(
         text : String,
         xyX : double,
@@ -9575,6 +9834,7 @@ public class Figure {
         )
     }
 
+    /// Draws an arrow that points at `x1`, `y1` and begins at `x2`, `y2`.
     public mut function arrow(
         x1 : double,
         y1 : double,
@@ -9599,6 +9859,8 @@ public class Figure {
 
     // DataFrame-first spellings keep the common pandas shape: fig.plot(df, x = "a", y = "b").
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         frame : DataFrame,
         x : String = "",
@@ -9626,6 +9888,8 @@ public class Figure {
             )
         }
 
+    /// Draws a line through the values. Without `x` they stand at 0, 1, 2 and so on. A list of
+    /// series draws one line each, and a DataFrame draws its columns.
     public mut function plot(
         frame : DataFrame,
         x : String,
@@ -9653,6 +9917,8 @@ public class Figure {
             )
         }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         frame : DataFrame,
         x : String = "",
@@ -9676,6 +9942,8 @@ public class Figure {
             )
         }
 
+    /// Draws a vertical bar for each value, at labels or at positions. A DataFrame draws its
+    /// columns.
     public mut function bar(
         frame : DataFrame,
         x : String,
@@ -9699,6 +9967,7 @@ public class Figure {
             )
         }
 
+    /// Draws a point for each pair of values, or for each row of a DataFrame.
     public mut function scatter(
         frame : DataFrame,
         x : String = "",
@@ -9715,6 +9984,8 @@ public class Figure {
             this.scatterFrame(frame, x, y, colorBy, sizeBy, marker, markerSize, alpha, label, cMap)
         }
 
+    /// Draws a histogram. Give the number of bins or the edges between them. `density` scales it to
+    /// an area of 1, and `cumulative` adds up the bins.
     public mut function hist(
         frame : DataFrame,
         columns : List[String] = [],
@@ -9740,6 +10011,8 @@ public class Figure {
             )
         }
 
+    /// Draws a histogram. Give the number of bins or the edges between them. `density` scales it to
+    /// an area of 1, and `cumulative` adds up the bins.
     public mut function hist(
         frame : DataFrame,
         column : String,
@@ -9765,6 +10038,7 @@ public class Figure {
             )
         }
 
+    /// Draws a pie chart. `donut` cuts out the middle, and `explode` moves slices outwards.
     public mut function pie(
         frame : DataFrame,
         values : String,
@@ -9778,9 +10052,11 @@ public class Figure {
             this.pieFrame(frame, values, labels, colors, startAngle, donut, autoPercent)
         }
 
+    /// The same as `save`, under the name that Matplotlib uses.
     public mut function saveFig(path : String, dpi : Int = -1) : void or Error with Effects =
         this.save(path, dpi)
 
+    /// Sets the title above all panels. Without a size it is a little larger than the text.
     public mut function supTitle(text : String, size : double = -1.0) : void =
         this.figureTitleText(text, size)
 }

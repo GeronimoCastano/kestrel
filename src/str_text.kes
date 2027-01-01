@@ -38,9 +38,9 @@ function dotProduct(left : Map[String, double], right : Map[String, double]) : d
 }
 
 extend String {
-    // The Levenshtein distance over graphemes: the fewest insertions, deletions
-    // and substitutions that turn `text` into `other`. Two rolling rows stand in
-    // for the full matrix.
+    /// The Levenshtein distance over graphemes: the fewest insertions, deletions
+    /// and substitutions that turn `text` into `other`. Two rolling rows stand in
+    /// for the full matrix.
     public function editDistance(text : String, other : String) : Int {
         let left := graphemeList(text)
         let right := graphemeList(other)
@@ -67,8 +67,8 @@ extend String {
         return previous[columns]
     }
 
-    // The edit distance divided by the longer grapheme length, taken away from
-    // one. Two empty strings are identical, so their similarity is `1.0`.
+    /// The edit distance divided by the longer grapheme length, taken away from
+    /// one. Two empty strings are identical, so their similarity is `1.0`.
     public function similarity(text : String, other : String) : double {
         let longer := text.graphemeLength().max(other.graphemeLength())
         if longer == 0 {
@@ -77,9 +77,9 @@ extend String {
         return 1.0 - text.editDistance(other).toDouble() / longer.toDouble()
     }
 
-    // The words of `text`: lower case, with every grapheme that is not a letter
-    // or a digit ending the current word. Runs of whitespace and hyphens split
-    // words the same way, and empty pieces are dropped.
+    /// The words of `text`: lower case, with every grapheme that is not a letter
+    /// or a digit ending the current word. Runs of whitespace and hyphens split
+    /// words the same way, and empty pieces are dropped.
     public function normalizedWords(text : String) : List[String] {
         let out : Array[String] = Array.empty()
         let mut word := ""
@@ -97,8 +97,8 @@ extend String {
         return out.toList()
     }
 
-    // Every run of `n` consecutive graphemes, in order. `n` below one or above
-    // the grapheme length has no answer, so it is refused by name.
+    /// Every run of `n` consecutive graphemes, in order. `n` below one or above
+    /// the grapheme length has no answer, so it is refused by name.
     public function charNgrams(text : String, n : Int) : List[String] or Error {
         let parts := graphemeList(text)
         let count := parts.length()
@@ -152,12 +152,12 @@ extend String {
     }
 }
 
-// The words of a document, tokenised the way `String.normalizedWords` does, so
-// a query and the documents it searches share one vocabulary.
+/// The words of a document, tokenised the way `String.normalizedWords` does, so
+/// a query and the documents it searches share one vocabulary.
 public function words(value : String) : List[String] = value.normalizedWords()
 
-// Every window of `n` consecutive words, joined by one space. A window that
-// does not fit in the list, or `n` below one, gives no n-grams.
+/// Every window of `n` consecutive words, joined by one space. A window that
+/// does not fit in the list, or `n` below one, gives no n-grams.
 public function wordNgrams(words : List[String], n : Int) : List[String] {
     let count := words.length()
     if n < 1 || n > count {
@@ -166,7 +166,7 @@ public function wordNgrams(words : List[String], n : Int) : List[String] {
     return [words.slice(i, i + n).join(" ") for i in range(count - n + 1)]
 }
 
-// A bag-of-words model over a list of documents. Build one with `text.tfIdf`.
+/// A bag-of-words model over a list of documents. Build one with `text.tfIdf`.
 public class TfIdf {
     private final corpus : List[String]
     private final terms : List[String]
@@ -197,17 +197,17 @@ public class TfIdf {
         this.idfs = table
     }
 
-    // The terms of the corpus, in one deterministic order.
+    /// The terms of the corpus, in one deterministic order.
     public function vocabulary() : List[String] = this.terms
 
-    // The smoothed inverse document frequency of `term`, or `0.0` when the
-    // corpus does not hold it.
+    /// The smoothed inverse document frequency of `term`, or `0.0` when the
+    /// corpus does not hold it.
     public function idf(term : String) : double {
         return match this.idfs.get(term) { Some(value) => value, None => 0.0 }
     }
 
-    // The term weights of one document: its term counts times the idf, scaled to
-    // unit L2 length. A document with no vocabulary term gives the empty map.
+    /// The term weights of one document: its term counts times the idf, scaled to
+    /// unit L2 length. A document with no vocabulary term gives the empty map.
     public function vector(document : String) : Map[String, double] {
         let counts : MutMap[String, Int] = MutMap()
         for (word in document.normalizedWords()) {
@@ -231,8 +231,8 @@ public class TfIdf {
         return result
     }
 
-    // The cosine of the two documents' vectors. An empty vector, on either
-    // side, gives `0.0`.
+    /// The cosine of the two documents' vectors. An empty vector, on either
+    /// side, gives `0.0`.
     public function similarity(left : String, right : String) : double {
         let first := this.vector(left)
         if first.keys().length() == 0 {
@@ -241,9 +241,9 @@ public class TfIdf {
         return dotProduct(first, this.vector(right))
     }
 
-    // Up to `limit` documents with a positive score, best first. A tie goes to
-    // the smaller document index. A query with no known term scores nothing, so
-    // the result is empty.
+    /// Up to `limit` documents with a positive score, best first. A tie goes to
+    /// the smaller document index. A query with no known term scores nothing, so
+    /// the result is empty.
     public function search(query : String, limit : Int) : List[(Int, double)] {
         if limit < 1 {
             return []
@@ -263,6 +263,6 @@ public class TfIdf {
     }
 }
 
-// Builds the bag-of-words model of `documents`. An empty list is a corpus with
-// no terms.
+/// Builds the bag-of-words model of `documents`. An empty list is a corpus with
+/// no terms.
 public function tfIdf(documents : List[String]) : TfIdf = TfIdf(documents)

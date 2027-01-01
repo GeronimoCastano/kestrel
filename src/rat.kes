@@ -511,6 +511,7 @@ public quotient Rat = Fraction by near {
         { constructor; arith; arith }
         rfl
     }
+    /// The fraction in lowest terms with a positive bottom, or None when the bottom is zero.
     public static function normal(a : Fraction) : Option[Fraction] = reduced(a)
     theorem normalKept(a c : Fraction, h : Rat.normal(a) = Some(c)) : near(c, a) by {
         exact reducedKept(a, c)(h)
@@ -529,6 +530,7 @@ public quotient Rat = Fraction by near {
         ),
     )
 
+    /// The sum of two numbers.
     public function add(other : Rat) : Rat =
         Rat.of(
             Fraction(
@@ -537,8 +539,11 @@ public quotient Rat = Fraction by near {
                 Rat.raw(this).bottom * Rat.raw(other).bottom,
             ),
         )
+    /// The number with the opposite sign.
     public function negate() : Rat = Rat.of(Fraction(-Rat.raw(this).top, Rat.raw(this).bottom))
+    /// The difference of two numbers.
     public function subtract(other : Rat) : Rat = this + -other
+    /// The product of two numbers.
     public function multiply(other : Rat) : Rat =
         Rat.of(
             Fraction(
@@ -553,6 +558,7 @@ public quotient Rat = Fraction by near {
         match exponent { Zero => Rat.fromInt(1), Succ(k) => this * this.power(k) }
     /// The fraction upside down. The inverse of 0 stops the program.
     public function inverse() : Rat = Rat.of(flipped(Rat.raw(this)))
+    /// The quotient of two numbers.
     public function divide(other : Rat) : Rat = this * other.inverse()
     /// The size of this number, without its sign.
     public function abs() : Rat = Rat.of(Fraction(Rat.raw(this).top.abs(), Rat.raw(this).bottom))

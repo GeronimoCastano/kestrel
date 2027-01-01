@@ -6,6 +6,7 @@
 //
 // An object keeps its fields in the order the text gives them.
 
+/// A JSON value of any form, for data that no record describes.
 public enum Json {
     JNull
     JBool(Bool)
@@ -288,7 +289,7 @@ function readValue(mut r : JsonReader, depth : Int) : Json or Error {
     return r.fail("unexpected character")
 }
 
-// Reads one JSON value; text after it, other than spaces, is an error.
+/// Reads one JSON value; text after it, other than spaces, is an error.
 public function parse(text : String) : Json or Error = read(text, false)
 
 // The error of a part of a value, with the step that leads to the part:
@@ -409,8 +410,8 @@ function write(value : Json, indent : Int, level : Int) : String {
     }
 }
 
-// Compact JSON text.
+/// Compact JSON text.
 public function stringify(value : Json) : String = write(value, 0, 0)
 
-// JSON text with each item on its own line, indented by `indent` spaces per level.
+/// JSON text with each item on its own line, indented by `indent` spaces per level.
 public function pretty(value : Json, indent : Int = 2) : String = write(value, indent, 0)

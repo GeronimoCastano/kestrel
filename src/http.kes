@@ -24,9 +24,9 @@ import std.io
 import std.json
 import std.random
 
-// A reply. `headers` holds the response header lines, one `Name: value` per line,
-// joined by LF; `header` reads them without regard to case. A task returns this
-// record, so its fields are only numbers and text.
+/// A reply. `headers` holds the response header lines, one `Name: value` per line,
+/// joined by LF; `header` reads them without regard to case. A task returns this
+/// record, so its fields are only numbers and text.
 public record Response(status : Int, body : String, headers : String = "") {
     /// A reply that holds `value` as JSON, with the Content-Type that says so. `snakeCase` writes
     /// the field `createdAt` as `created_at`.
@@ -44,14 +44,14 @@ public record Response(status : Int, body : String, headers : String = "") {
     /// The body.
     public function text() : String = this.body
 
-    // The same reply with one more header. Use it for a value that comes from a visitor: a line
-    // break in `value` is an Error here, and inside `headers` it would start another header.
+    /// The same reply with one more header. Use it for a value that comes from a visitor: a line
+    /// break in `value` is an Error here, and inside `headers` it would start another header.
     public function withHeader(name : String, value : String) : Response or Error {
         let line := headerLine(name, value)?
         return Response(this.status, this.body, joinLines(this.headers, line))
     }
 
-    // The same reply for a handler that returns BytesResponse.
+    /// The same reply for a handler that returns BytesResponse.
     public function toBytes() : BytesResponse or Error {
         let headers := if headerIn(this.headers, "content-type").isSome() {
             this.headers
@@ -179,9 +179,9 @@ function checkLimits(timeoutMs : Int, maxBytes : Int) : void or Error {
     return
 }
 
-// One request with any method. The method, URL, body and headers are checked first.
-// Redirects are followed by the transfer, and the reply is the final response. The
-// request body is sent as UTF-8 text.
+/// One request with any method. The method, URL, body and headers are checked first.
+/// Redirects are followed by the transfer, and the reply is the final response. The
+/// request body is sent as UTF-8 text.
 public function request(
     method : String,
     url : String,
@@ -198,7 +198,7 @@ public function request(
     return Response(status, text, lines)
 }
 
-// A GET request.
+/// A GET request.
 public function get(
     url : String,
     headers : Map[String, String] = Map(),
@@ -206,18 +206,19 @@ public function get(
     maxBytes : Int = 67108864,
 ) : Response or Error with Effects = request("GET", url, "", headers, timeoutMs, maxBytes)
 
-// The reply to `getBytes`: like Response, with a body that can hold any data.
+/// The reply to `getBytes`: like Response, with a body that can hold any data.
 public record BytesResponse(status : Int, body : Bytes, headers : String = "") {
     /// The body as text, or an Error when it is not UTF-8.
     public function text() : String or Error = this.body.decodeUtf8()
 
+    /// The same reply with one more header. A line break in the value is an Error.
     public function withHeader(name : String, value : String) : BytesResponse or Error {
         let line := headerLine(name, value)?
         return BytesResponse(this.status, this.body, joinLines(this.headers, line))
     }
 }
 
-// A GET request whose reply can be any data, such as an image or an archive.
+/// A GET request whose reply can be any data, such as an image or an archive.
 public function getBytes(
     url : String,
     headers : Map[String, String] = Map(),
@@ -231,8 +232,8 @@ public function getBytes(
     return BytesResponse(status, data, lines)
 }
 
-// A request with a body of any data whose reply can be any data too, as the protocol of
-// printers needs. `method` and `body` are the ones of `request`.
+/// A request with a body of any data whose reply can be any data too, as the protocol of
+/// printers needs. `method` and `body` are the ones of `request`.
 public function requestBytes(
     method : String,
     url : String,
@@ -249,8 +250,8 @@ public function requestBytes(
     return BytesResponse(status, data, lines)
 }
 
-// A POST request with `body` and the Content-Type `contentType`. An empty
-// contentType sends no Content-Type header.
+/// A POST request with `body` and the Content-Type `contentType`. An empty
+/// contentType sends no Content-Type header.
 public function post(
     url : String,
     body : String,
@@ -266,7 +267,7 @@ public function post(
     return request("POST", url, body, sent, timeoutMs, maxBytes)
 }
 
-// The same request with a body of any data, such as an image.
+/// The same request with a body of any data, such as an image.
 public function request(
     method : String,
     url : String,
@@ -283,7 +284,7 @@ public function request(
     return Response(status, text, lines)
 }
 
-// A POST request with a body of any data.
+/// A POST request with a body of any data.
 public function post(
     url : String,
     body : Bytes,
@@ -294,7 +295,7 @@ public function post(
 ) : Response or Error with Effects =
     request("POST", url, body, withContentType(headers, contentType)?, timeoutMs, maxBytes)
 
-// A file in a form. `field` is the name that the form gives it, and `name` is the file's own.
+/// A file in a form. `field` is the name that the form gives it, and `name` is the file's own.
 public record Upload(
     field : String,
     name : String,
@@ -302,14 +303,16 @@ public record Upload(
     contentType : String = "application/octet-stream",
 )
 
-// What a web page sends from a form with files (multipart/form-data):
-//
-//     http.post(url, Form(Map("title" => "Holiday"), [Upload("photo", "sea.jpg", data)]))?
-//
-// `q.form("title")` and `q.file("photo")` read it on a server.
+/// What a web page sends from a form with files (multipart/form-data):
+///
+/// ```kestrel ignore
+/// http.post(url, Form(Map("title" => "Holiday"), [Upload("photo", "sea.jpg", data)]))?
+/// ```
+///
+/// `q.form("title")` and `q.file("photo")` read it on a server.
 public record Form(fields : Map[String, String] = Map(), files : List[Upload] = [])
 
-// Sends a form, with files or without.
+/// Sends a form, with files or without.
 public function post(
     url : String,
     form : Form,
@@ -421,16 +424,16 @@ function parameter(value : String, name : String) : Option[String] {
     return None
 }
 
-// One message of an event stream: the `text/event-stream` format, which AI services and live
-// feeds use.
+/// One message of an event stream: the `text/event-stream` format, which AI services and live
+/// feeds use.
 public record Event(data : String, name : String = "message", id : String = "")
 
-// Hands each line of the reply to `onLine` as it arrives, for a log or for JSON lines. An Error
-// from `onLine` ends the request and comes back from this call.
-//
-// Only a reply with a 2xx status is streamed. Any other one comes back with its whole body, as
-// from `get`, and `onLine` sees nothing. `timeoutMs` limits each wait, so a stream may last for
-// hours, and `maxBytes` limits one line. To stop earlier, cancel the task.
+/// Hands each line of the reply to `onLine` as it arrives, for a log or for JSON lines. An Error
+/// from `onLine` ends the request and comes back from this call.
+///
+/// Only a reply with a 2xx status is streamed. Any other one comes back with its whole body, as
+/// from `get`, and `onLine` sees nothing. `timeoutMs` limits each wait, so a stream may last for
+/// hours, and `maxBytes` limits one line. To stop earlier, cancel the task.
 public function stream(
     url : String,
     mut onLine : String -> void or Error with Effects,
@@ -457,11 +460,13 @@ public function stream(
     },
 )
 
-// Hands each event of an event stream to `onEvent`:
-//
-//     http.events(url, event => { print(event.data) }, method = "POST", body = question)?
-//
-// The rules are those of `stream`.
+/// Hands each event of an event stream to `onEvent`:
+///
+/// ```kestrel ignore
+/// http.events(url, event => { print(event.data) }, method = "POST", body = question)?
+/// ```
+///
+/// The rules are those of `stream`.
 public function events(
     url : String,
     mut onEvent : Event -> void or Error with Effects,
@@ -547,11 +552,11 @@ function readEvents(
     }
 }
 
-// Saves the reply's body in a file, without holding it in memory. `progress` hears the bytes that
-// arrived so far and, when the server says it, how many there will be. The file appears at `path`
-// when it is complete; until then its name ends in `.part`.
-//
-// A status other than 2xx saves nothing and comes back with its body.
+/// Saves the reply's body in a file, without holding it in memory. `progress` hears the bytes that
+/// arrived so far and, when the server says it, how many there will be. The file appears at `path`
+/// when it is complete; until then its name ends in `.part`.
+///
+/// A status other than 2xx saves nothing and comes back with its body.
 public function download(
     url : String,
     path : String,
@@ -655,12 +660,13 @@ function rest(reply : Int) : String or Error with Effects {
     return text
 }
 
-// The value of a response header, matched without regard to case, with its outer
-// blanks removed. A header that appears more than once, such as Set-Cookie, gives
-// its first value here; every line is still in `reply.headers`.
+/// The value of a response header, matched without regard to case, with its outer
+/// blanks removed. A header that appears more than once, such as Set-Cookie, gives
+/// its first value here; every line is still in `reply.headers`.
 public function header(reply : Response, name : String) : Option[String] =
     headerIn(reply.headers, name)
 
+/// The value of a response header, matched without regard to case.
 public function header(reply : BytesResponse, name : String) : Option[String] =
     headerIn(reply.headers, name)
 
@@ -674,9 +680,9 @@ function headerIn(lines : String, name : String) : Option[String] {
     return None
 }
 
-// A request that a visitor sent to `serve`. `path` starts with / and stays percent-encoded, so
-// a %2F inside a part cannot pass for a separator. `query` is the text after the ?. `address`
-// is the visitor's, or the proxy's when one stands in front.
+/// A request that a visitor sent to `serve`. `path` starts with / and stays percent-encoded, so
+/// a %2F inside a part cannot pass for a separator. `query` is the text after the ?. `address`
+/// is the visitor's, or the proxy's when one stands in front.
 public record Request(
     method : String,
     path : String,
@@ -687,21 +693,23 @@ public record Request(
     // The open connection to the visitor. `serve` sets it, and it is 0 in a test.
     connection : Int = 0,
 ) {
-    // Sends the reply in pieces, each as soon as `send` gets it, and returns what the handler has
-    // to return:
-    //
-    //     return q.stream(send => {
-    //         for (word in answer(question)) {
-    //             send(word)?
-    //         }
-    //     })
-    //
-    // The headers leave with the first piece. An Error before that becomes a plain 500, and a
-    // later one ends the connection, so the visitor can tell that the reply is not complete.
-    // `send` gives an Error when the visitor has left. The handler keeps its worker until the
-    // end, so raise `workers` for streams that last long.
-    //
-    // A request that a test made has no visitor, so the pieces come back as the body.
+    /// Sends the reply in pieces, each as soon as `send` gets it, and returns what the handler has
+    /// to return:
+    ///
+    /// ```kestrel ignore
+    /// return q.stream(send => {
+    ///     for (word in answer(question)) {
+    ///         send(word)?
+    ///     }
+    /// })
+    /// ```
+    ///
+    /// The headers leave with the first piece. An Error before that becomes a plain 500, and a
+    /// later one ends the connection, so the visitor can tell that the reply is not complete.
+    /// `send` gives an Error when the visitor has left. The handler keeps its worker until the
+    /// end, so raise `workers` for streams that last long.
+    ///
+    /// A request that a test made has no visitor, so the pieces come back as the body.
     public function stream(
         write : (String -> void or Error with Effects) -> void or Error with Effects,
         contentType : String = "text/plain; charset=utf-8",
@@ -734,15 +742,17 @@ public record Request(
         return Response(0, "")
     }
 
-    // Sends the reply as an event stream, which `http.events` and a browser's EventSource read:
-    //
-    //     return q.events(send => {
-    //         for (step in 1..=10) {
-    //             send(http.Event(f"step {step}"))?
-    //         }
-    //     })
-    //
-    // The rules are those of `stream`.
+    /// Sends the reply as an event stream, which `http.events` and a browser's EventSource read:
+    ///
+    /// ```kestrel ignore
+    /// return q.events(send => {
+    ///     for (step in 1..=10) {
+    ///         send(http.Event(f"step {step}"))?
+    ///     }
+    /// })
+    /// ```
+    ///
+    /// The rules are those of `stream`.
     public function events(
         write : (Event -> void or Error with Effects) -> void or Error with Effects,
         headers : String = "",
@@ -754,15 +764,16 @@ public record Request(
         joinLines(headers, "Cache-Control: no-cache\nX-Accel-Buffering: no"),
     )
 
-    // The body as text. A body that is not UTF-8 is an Error.
+    /// The body as text. A body that is not UTF-8 is an Error.
     public function text() : String or Error = this.body.decodeUtf8()
 
+    /// The value of a request header, matched without regard to case.
     public function header(name : String) : Option[String] = headerIn(this.headers, name)
 
-    // A value from the address: `param("page")` reads 2 from /orders?page=2.
+    /// A value from the address: `param("page")` reads 2 from /orders?page=2.
     public function param(name : String) : Option[String] = field(this.query, name)
 
-    // A value from a submitted form, with files or without.
+    /// A value from a submitted form, with files or without.
     public function form(name : String) : Option[String] {
         for ((_, data) in partsOf(this, name)) {
             return match data.decodeUtf8() { Error(_) => None, text => Some(text) }
@@ -770,8 +781,8 @@ public record Request(
         return match this.text() { Error(_) => None, text => field(text, name) }
     }
 
-    // The files that a form holds under this name. A name comes from the visitor, so `Upload.name`
-    // is only its last part: never a folder, but not unique or safe to use as a path either.
+    /// The files that a form holds under this name. A name comes from the visitor, so `Upload.name`
+    /// is only its last part: never a folder, but not unique or safe to use as a path either.
     public function files(field : String) : List[Upload] {
         let mut found : List[Upload] = []
         for ((head, data) in partsOf(this, field)) {
@@ -785,9 +796,10 @@ public record Request(
         return found
     }
 
-    // The first of those files.
+    /// The first of those files.
     public function file(field : String) : Option[Upload] = this.files(field).first()
 
+    /// The value of a cookie that the browser sent, or None.
     public function cookie(name : String) : Option[String] {
         for (part in (this.header("cookie") ?? "").split(";")) {
             let pair := part.trim()
@@ -814,13 +826,13 @@ function field(text : String, name : String) : Option[String] {
 function decodeField(text : String) : Option[String] =
     match encoding.percentDecode(text.replace("+", " ")) { Error(_) => None, value => Some(value) }
 
-// Answers requests with `answer` until the program gets a stop signal (Ctrl+C, or SIGTERM from
-// a host). Then it takes no new visitors, finishes the requests that have started and returns.
-//
-// `workers` handlers run at once. Waiting visitors take no worker. An Error from `answer` goes
-// to standard error and the visitor gets a plain 500. A runtime stop, such as an index out of
-// range, ends the process: with `processes` above 1, the others keep serving and a new process
-// takes its place.
+/// Answers requests with `answer` until the program gets a stop signal (Ctrl+C, or SIGTERM from
+/// a host). Then it takes no new visitors, finishes the requests that have started and returns.
+///
+/// `workers` handlers run at once. Waiting visitors take no worker. An Error from `answer` goes
+/// to standard error and the visitor gets a plain 500. A runtime stop, such as an index out of
+/// range, ends the process: with `processes` above 1, the others keep serving and a new process
+/// takes its place.
 public function serve(
     port : Int,
     answer : Request -> Response or Error with Effects,
@@ -843,7 +855,7 @@ public function serve(
         [],
     )
 
-// The same server for a handler whose replies can hold any data, such as images.
+/// The same server for a handler whose replies can hold any data, such as images.
 public function serve(
     port : Int,
     answer : Request -> BytesResponse or Error with Effects,
@@ -866,13 +878,13 @@ public function serve(
         [],
     )
 
-// The same server with live connections. A request that asks for one (a WebSocket) goes to `live`,
-// which has a task of its own for as long as the connection lasts. When `live` returns, the
-// connection closes. Look at `live.request` for the address, the headers and the cookies.
-//
-// At most `lives` connections are open at once, and the next visitor gets a 503. A browser sends
-// a visitor's cookies from any page that opens a connection, so only pages from this server's own
-// address may do so. `origins` names others, as "https://www.example.com".
+/// The same server with live connections. A request that asks for one (a WebSocket) goes to `live`,
+/// which has a task of its own for as long as the connection lasts. When `live` returns, the
+/// connection closes. Look at `live.request` for the address, the headers and the cookies.
+///
+/// At most `lives` connections are open at once, and the next visitor gets a 503. A browser sends
+/// a visitor's cookies from any page that opens a connection, so only pages from this server's own
+/// address may do so. `origins` names others, as "https://www.example.com".
 public function serve(
     port : Int,
     answer : Request -> Response or Error with Effects,
@@ -898,7 +910,7 @@ public function serve(
         origins,
     )
 
-// Live connections, with replies that can hold any data.
+/// Live connections, with replies that can hold any data.
 public function serve(
     port : Int,
     answer : Request -> BytesResponse or Error with Effects,
@@ -1090,66 +1102,68 @@ function accompany(
     }
 }
 
-// A live connection: both sides send messages whenever they like, until one closes it. Chat,
-// games and shared documents need one. `http.serve` gives it to its `live` handler, and
-// `http.connect` opens one to another server.
-//
-//     function room(live : Live) : void or Error with Effects {
-//         for (message in live) {
-//             live.send("you said " + message)?
-//         }
-//     }
-//
-// Every task can use the same value at the same time, so a list of them is a chat room.
-// `request` is the request that opened the connection.
+/// A live connection: both sides send messages whenever they like, until one closes it. Chat,
+/// games and shared documents need one. `http.serve` gives it to its `live` handler, and
+/// `http.connect` opens one to another server.
+///
+/// ```kestrel
+/// function room(live : Live) : void or Error with Effects {
+///     for (message in live) {
+///         live.send("you said " + message)?
+///     }
+/// }
+/// ```
+///
+/// Every task can use the same value at the same time, so a list of them is a chat room.
+/// `request` is the request that opened the connection.
 public record Live(id : Int, request : Request) {
     has Iterable
 
-    // Queues a text message and returns at once. An Error means that the connection is closed.
-    // It also closes when the other side reads so slowly that 16 MB wait for it (or 16 messages of
-    // `maxBytes`, when that is more).
+    /// Queues a text message and returns at once. An Error means that the connection is closed.
+    /// It also closes when the other side reads so slowly that 16 MB wait for it (or 16 messages of
+    /// `maxBytes`, when that is more).
     public function send(text : String) : void or Error with Effects {
         let _ := rt.send(this.id, text)?
         return
     }
 
-    // A message with any data.
+    /// A message with any data.
     public function send(data : Bytes) : void or Error with Effects {
         let _ := rt.sendBytes(this.id, data)?
         return
     }
 
-    // Waits for the next message. None means that the connection has ended. A message with data
-    // that is not text closes the connection: read those with `receiveBytes`.
+    /// Waits for the next message. None means that the connection has ended. A message with data
+    /// that is not text closes the connection: read those with `receiveBytes`.
     public function receive() : Option[String] with Effects {
         let (came, message) := rt.receive(this.id)
         return if came then Some(message) else None
     }
 
-    // Waits for the next message of either kind, as bytes.
+    /// Waits for the next message of either kind, as bytes.
     public function receiveBytes() : Option[Bytes] with Effects {
         let (came, message) := rt.receiveBytes(this.id)
         return if came then Some(message) else None
     }
 
-    // Closes the connection. Messages sent before it still leave. A reason tells the other side
-    // that this was not the usual end, as in `live.close("Sign in first")`.
+    /// Closes the connection. Messages sent before it still leave. A reason tells the other side
+    /// that this was not the usual end, as in `live.close("Sign in first")`.
     public function close(reason : String = "") : void with Effects {
         rt.closeLive(this.id, if reason.isEmpty() then 1000 else 1008, reason)
     }
 
-    // Why the connection ended, when it was not closed in the usual way: it was lost, or the
-    // other side gave a reason.
+    /// Why the connection ended, when it was not closed in the usual way: it was lost, or the
+    /// other side gave a reason.
     public function problem() : Option[String] with Effects {
         let text := rt.problem(this.id)
         return if text.isEmpty() then None else Some(text)
     }
 
-    // The messages, for a `for` loop.
+    /// The messages, for a `for` loop.
     public function items() : LiveMessages = LiveMessages(this)
 }
 
-// The text messages of a live connection, one after another.
+/// The text messages of a live connection, one after another.
 public class LiveMessages {
     has Iterator
 
@@ -1159,11 +1173,12 @@ public class LiveMessages {
         this.live = live
     }
 
+    /// Waits for the next text message. None means that the connection has ended.
     public mut function next() : Option[String] with Effects = this.live.receive()
 }
 
-// Opens a live connection to a server, such as `wss://example.org/rooms/7`. `maxBytes` limits
-// one message. Close it when you are done.
+/// Opens a live connection to a server, such as `wss://example.org/rooms/7`. `maxBytes` limits
+/// one message. Close it when you are done.
 public function connect(
     url : String,
     headers : Map[String, String] = Map(),

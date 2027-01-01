@@ -15,7 +15,7 @@
 
 import std.json
 
-// The rows of `text`, each a List of fields. A trailing line break does not add an empty row.
+/// The rows of `text`, each a List of fields. A trailing line break does not add an empty row.
 public function parse(text : String, delimiter : String = ",") : List[List[String]] or Error {
     if delimiter.byteLength() != 1 || delimiter == "\"" || delimiter == "\n" {
         return Error("CSV: the delimiter must be one character other than a quote or a line break")
@@ -111,8 +111,8 @@ public function parse(text : String, delimiter : String = ",") : List[List[Strin
 function blank(row : List[String], header : List[String]) : Bool =
     header.length() > 1 && row.length() == 1 && row[0] == ""
 
-// Rows as Maps from the header's names to the fields. Every row needs as many fields as the header.
-// Empty lines are left out.
+/// Rows as Maps from the header's names to the fields. Every row needs as many fields as the header.
+/// Empty lines are left out.
 public function parseRecords(
     text : String,
     delimiter : String = ",",
@@ -148,7 +148,7 @@ function quoteField(field : String, delimiter : String) : String {
     return field
 }
 
-// CSV text for `rows`, quoting only the fields that need it, with LF after each row.
+/// CSV text for `rows`, quoting only the fields that need it, with LF after each row.
 public function write(rows : List[List[String]], delimiter : String = ",") : String =
     rows.map(row => row.map(field => quoteField(field, delimiter)).join(delimiter) + "\n").join("")
 
@@ -310,11 +310,11 @@ package function matchHeader(
     return found
 }
 
-// The rows as values of `T`. A record takes the first row as the names of its fields, in any
-// order. A tuple takes each row by position, for a file without a header.
-//
-// An empty cell is None for an Option, the default for a field that has one, and "" for a String.
-// `ignoreUnknown` skips columns that no field has. `snakeCase` reads `unitPrice` from `unit_price`.
+/// The rows as values of `T`. A record takes the first row as the names of its fields, in any
+/// order. A tuple takes each row by position, for a file without a header.
+///
+/// An empty cell is None for an Option, the default for a field that has one, and "" for a String.
+/// `ignoreUnknown` skips columns that no field has. `snakeCase` reads `unitPrice` from `unit_price`.
 public function decode[T : json.Codable](
     text : String,
     delimiter : String = ",",
@@ -389,8 +389,8 @@ package function cellText(value : Json, column : Column) : String = match value 
     _ => json.stringify(value),
 }
 
-// CSV text for `rows`, which `decode` reads back. Records get a first row with the names of their
-// fields, and tuples get none. A list or a record inside a row is written as JSON in its cell.
+/// CSV text for `rows`, which `decode` reads back. Records get a first row with the names of their
+/// fields, and tuples get none. A list or a record inside a row is written as JSON in its cell.
 public function encode[T : json.Codable](
     rows : List[T],
     delimiter : String = ",",

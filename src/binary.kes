@@ -16,9 +16,9 @@
 
 import std.binary.rt as rt
 
-// Reads bytes in a fixed width and order, and reports a short buffer as
-// RuntimeError.EndOfFile instead of returning a partial value. The name carries
-// the `Binary` prefix because `Reader` is a built-in resource type.
+/// Reads bytes in a fixed width and order, and reports a short buffer as
+/// RuntimeError.EndOfFile instead of returning a partial value. The name carries
+/// the `Binary` prefix because `Reader` is a built-in resource type.
 public class BinaryReader {
     private final data : Bytes
     private var at : Int
@@ -28,15 +28,15 @@ public class BinaryReader {
         this.at = 0
     }
 
-    // The index of the next byte to read.
+    /// The index of the next byte to read.
     public function position() : Int = this.at
 
-    // How many bytes are left after the position.
+    /// How many bytes are left after the position.
     public function remaining() : Int = this.data.length() - this.at
 
-    // Moves the position to any index from 0 to the length, so a reader can walk
-    // a record backwards as well as forwards. Anything outside that range is a
-    // RuntimeError.Contract and leaves the position alone.
+    /// Moves the position to any index from 0 to the length, so a reader can walk
+    /// a record backwards as well as forwards. Anything outside that range is a
+    /// RuntimeError.Contract and leaves the position alone.
     public mut function seek(position : Int) : void or Error {
         if position < 0 || position > this.data.length() {
             return RuntimeError.Contract(
@@ -58,29 +58,47 @@ public class BinaryReader {
         }
     }
 
-    // One byte as an unsigned value.
+    /// One byte as an unsigned value.
     public mut function u8() : Int or Error = this.unsigned(1, true)?
 
-    // One byte as a signed value, so 0xff is -1.
+    /// One byte as a signed value, so 0xff is -1.
     public mut function i8() : Int or Error = this.signed(this.unsigned(1, true)?, 1)
 
+    /// Two bytes as an unsigned value, least significant byte first.
     public mut function u16Le() : Int or Error = this.unsigned(2, true)?
+    /// Two bytes as an unsigned value, most significant byte first.
     public mut function u16Be() : Int or Error = this.unsigned(2, false)?
+    /// Four bytes as an unsigned value, least significant byte first.
     public mut function u32Le() : Int or Error = this.unsigned(4, true)?
+    /// Four bytes as an unsigned value, most significant byte first.
     public mut function u32Be() : Int or Error = this.unsigned(4, false)?
+    /// Eight bytes as an unsigned value, least significant byte first. The top bit makes the Int
+    /// negative.
     public mut function u64Le() : Int or Error = this.unsigned(8, true)?
+    /// Eight bytes as an unsigned value, most significant byte first. The top bit makes the Int
+    /// negative.
     public mut function u64Be() : Int or Error = this.unsigned(8, false)?
 
+    /// Two bytes as a signed value, least significant byte first.
     public mut function i16Le() : Int or Error = this.signed(this.unsigned(2, true)?, 2)
+    /// Two bytes as a signed value, most significant byte first.
     public mut function i16Be() : Int or Error = this.signed(this.unsigned(2, false)?, 2)
+    /// Four bytes as a signed value, least significant byte first.
     public mut function i32Le() : Int or Error = this.signed(this.unsigned(4, true)?, 4)
+    /// Four bytes as a signed value, most significant byte first.
     public mut function i32Be() : Int or Error = this.signed(this.unsigned(4, false)?, 4)
+    /// Eight bytes as a signed value, least significant byte first.
     public mut function i64Le() : Int or Error = this.unsigned(8, true)?
+    /// Eight bytes as a signed value, most significant byte first.
     public mut function i64Be() : Int or Error = this.unsigned(8, false)?
 
+    /// Four bytes as a single-precision number, least significant byte first.
     public mut function f32Le() : double or Error = this.integer32(true)?
+    /// Four bytes as a single-precision number, most significant byte first.
     public mut function f32Be() : double or Error = this.integer32(false)?
+    /// Eight bytes as a double-precision number, least significant byte first.
     public mut function f64Le() : double or Error = this.integer64(true)?
+    /// Eight bytes as a double-precision number, most significant byte first.
     public mut function f64Be() : double or Error = this.integer64(false)?
 
     private mut function integer32(littleEndian : Bool) : double or Error {
@@ -97,11 +115,11 @@ public class BinaryReader {
         return value
     }
 
-    // An unsigned LEB128 value: seven bits per byte, least significant group
-    // first, and the top bit of each byte saying that another byte follows. The
-    // result is the 64-bit pattern as an Int, so a value at or above 2^63 reads
-    // as a negative number. Ten bytes hold the whole pattern; a tenth byte that
-    // carries more than bit 63 is malformed.
+    /// An unsigned LEB128 value: seven bits per byte, least significant group
+    /// first, and the top bit of each byte saying that another byte follows. The
+    /// result is the 64-bit pattern as an Int, so a value at or above 2^63 reads
+    /// as a negative number. Ten bytes hold the whole pattern; a tenth byte that
+    /// carries more than bit 63 is malformed.
     public mut function varint() : Int or Error {
         let start := this.at
         let mut result := 0
@@ -137,15 +155,15 @@ public class BinaryReader {
         return RuntimeError.Parse(f"std.binary: a varint at position {start} is too long")
     }
 
-    // A signed LEB128 value, also called zigzag: 0, -1, 1, -2, 2, ... in order.
+    /// A signed LEB128 value, also called zigzag: 0, -1, 1, -2, 2, ... in order.
     public mut function zigzag() : Int or Error {
         let raw := this.varint()?
         let half := (raw >> 1) & 9223372036854775807
         return if raw % 2 == 0 then half else half ^ -1
     }
 
-    // The next `byteCount` bytes as UTF-8 text. Invalid UTF-8 is a
-    // RuntimeError.Message and leaves the position where it was.
+    /// The next `byteCount` bytes as UTF-8 text. Invalid UTF-8 is a
+    /// RuntimeError.Message and leaves the position where it was.
     public mut function text(byteCount : Int) : String or Error {
         this.require(byteCount)?
         let start := this.at
@@ -161,7 +179,7 @@ public class BinaryReader {
         return decoded?
     }
 
-    // The next `byteCount` bytes, as a copy.
+    /// The next `byteCount` bytes, as a copy.
     public mut function bytes(byteCount : Int) : Bytes or Error {
         this.require(byteCount)?
         let start := this.at
@@ -170,7 +188,7 @@ public class BinaryReader {
         return value
     }
 
-    // The rest of the buffer, and the position moves to its end.
+    /// The rest of the buffer, and the position moves to its end.
     public mut function toEnd() : Bytes {
         let value := this.data.slice(this.at, this.data.length())
         this.at = this.data.length()
@@ -238,8 +256,8 @@ public class BinaryReader {
     }
 }
 
-// Collects bytes and hands them over as one Bytes value. The name carries the
-// `Binary` prefix because `Writer` is a built-in resource type.
+/// Collects bytes and hands them over as one Bytes value. The name carries the
+/// `Binary` prefix because `Writer` is a built-in resource type.
 public class BinaryWriter {
     private var parts : Array[Int]
 
@@ -247,67 +265,83 @@ public class BinaryWriter {
         this.parts = Array.empty()
     }
 
-    // How many bytes have been written so far.
+    /// How many bytes have been written so far.
     public function length() : Int = this.parts.length()
 
-    // The bytes written so far, in order. A write never removes or reorders one.
+    /// The bytes written so far, in order. A write never removes or reorders one.
     public function toBytes() : Bytes ensures this.partsFit() =
         match Bytes(this.parts.toList()) { value => value, _ => "".bytes() }
 
     private function partsFit() : Bool = this.parts.all(b => b >= 0 && b < 256)
 
+    /// Writes one byte of an unsigned value.
     public mut function u8(value : Int) : void ensures value >= 0 && value < 256 =
         this.put(value, 1, true)
 
+    /// Writes one byte of a signed value.
     public mut function i8(value : Int) : void ensures value >= -128 && value <= 127 =
         this.put(value, 1, true)
 
+    /// Writes two bytes of an unsigned value, least significant byte first.
     public mut function u16Le(value : Int) : void ensures value >= 0 && value < 65536 =
         this.put(value, 2, true)
+    /// Writes two bytes of an unsigned value, most significant byte first.
     public mut function u16Be(value : Int) : void ensures value >= 0 && value < 65536 =
         this.put(value, 2, false)
+    /// Writes four bytes of an unsigned value, least significant byte first.
     public mut function u32Le(value : Int) : void ensures value >= 0 && value <= 4294967295 =
         this.put(value, 4, true)
+    /// Writes four bytes of an unsigned value, most significant byte first.
     public mut function u32Be(value : Int) : void ensures value >= 0 && value <= 4294967295 =
         this.put(value, 4, false)
 
-    // Every non-negative Int fits in 64 bits; a value at or above 2^63 cannot be
-    // written because an Int does not hold it.
+    /// Every non-negative Int fits in 64 bits; a value at or above 2^63 cannot be
+    /// written because an Int does not hold it.
     public mut function u64Le(value : Int) : void ensures value >= 0 = this.put(value, 8, true)
+    /// Writes eight bytes of an unsigned value, most significant byte first.
     public mut function u64Be(value : Int) : void ensures value >= 0 = this.put(value, 8, false)
 
+    /// Writes two bytes of a signed value, least significant byte first.
     public mut function i16Le(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, true)
+    /// Writes two bytes of a signed value, most significant byte first.
     public mut function i16Be(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, false)
+    /// Writes four bytes of a signed value, least significant byte first.
     public mut function i32Le(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, true)
+    /// Writes four bytes of a signed value, most significant byte first.
     public mut function i32Be(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, false)
+    /// Writes eight bytes of a signed value, least significant byte first.
     public mut function i64Le(value : Int) : void = this.put(value, 8, true)
+    /// Writes eight bytes of a signed value, most significant byte first.
     public mut function i64Be(value : Int) : void = this.put(value, 8, false)
 
-    // The nearest single-precision value, in IEEE-754 binary32. A finite double
-    // beyond the binary32 range does not fit, so the postcondition stops the
-    // program instead of writing an infinity in its place.
+    /// The nearest single-precision value, in IEEE-754 binary32. A finite double
+    /// beyond the binary32 range does not fit, so the postcondition stops the
+    /// program instead of writing an infinity in its place.
     public mut function f32Le(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), true)
+    /// Writes four bytes of a single-precision number, most significant byte first.
     public mut function f32Be(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), false)
 
+    /// Writes eight bytes of a double-precision number, least significant byte first.
     public mut function f64Le(value : double) : void = this.putBytes(doubleBytes(value), true)
+    /// Writes eight bytes of a double-precision number, most significant byte first.
     public mut function f64Be(value : double) : void = this.putBytes(doubleBytes(value), false)
 
-    // Unsigned LEB128. A negative value is not an unsigned one, so it stops the
-    // program, and the largest value that fits is 2^63 - 1 (nine bytes).
+    /// Unsigned LEB128. A negative value is not an unsigned one, so it stops the
+    /// program, and the largest value that fits is 2^63 - 1 (nine bytes).
     public mut function varint(value : Int) : void ensures value >= 0 = this.putVarint(value)
 
-    // Signed LEB128: the values 0, -1, 1, -2, 2, ... in order, so the largest
-    // magnitude a 63-bit encoding holds is -2^62 or 2^62 - 1.
+    /// Signed LEB128: the values 0, -1, 1, -2, 2, ... in order, so the largest
+    /// magnitude a 63-bit encoding holds is -2^62 or 2^62 - 1.
     public mut function zigzag(value : Int) : void ensures value >= -4611686018427387904 &&
         value <= 4611686018427387903 {
             if value >= 0 {
@@ -317,14 +351,14 @@ public class BinaryWriter {
             }
         }
 
-    // The UTF-8 bytes of the text.
+    /// The UTF-8 bytes of the text.
     public mut function text(value : String) : void {
         for (b in value.bytes().toList()) {
             this.parts.append(b)
         }
     }
 
-    // A copy of the bytes.
+    /// A copy of the bytes.
     public mut function bytes(value : Bytes) : void {
         for (b in value.toList()) {
             this.parts.append(b)

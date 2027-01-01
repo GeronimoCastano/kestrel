@@ -3,14 +3,15 @@
 
 import std.random.{Rng}
 
-// A class takes part in brackets by naming these traits: `g[k]` calls at(k), and
-// `g[k] = v` calls setAt(k, v) with the same mut permission as an Array slot.
+/// A class whose items can be read with `g[k]`, which calls `at`.
 public trait Indexable[Key, Item] {
     function at(key : Key) : Item
 }
 
+/// A class whose items can be set with `g[k] = v`, which calls `setAt`.
 public trait MutableIndexable[Key, Item] {
     has Indexable[Key, Item]
+    /// Puts an item in the place of a key.
     public mut function setAt(key : Key, value : Item) : void
 }
 
